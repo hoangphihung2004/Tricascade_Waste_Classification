@@ -73,7 +73,7 @@ class SplitterConfig(BaseModel):
     )
     selected_folds: Optional[List[int]] = Field(
         default=None,
-        description="Optional list of fold indices to run (e.g. [0] or [0, 1, 2]). None runs all folds 0..num_folds-1.",
+        description="Fold index or list of fold indices to run (e.g. 0, [0], or [0, 1, 2]). None runs all folds 0..num_folds-1.",
     )
     fold_index: Optional[int] = Field(
         default=None,
@@ -87,6 +87,17 @@ class SplitterConfig(BaseModel):
         default=True,
         description="Whether to export split manifests (CSV, JSONL, summary.json).",
     )
+
+    @field_validator("selected_folds", mode="before")
+    @classmethod
+    def coerce_selected_folds(cls, value):
+        if value is None:
+            return None
+        if isinstance(value, bool):
+            raise ValueError("selected_folds must be an integer, a list of integers, or null.")
+        if isinstance(value, int):
+            return [value]
+        return value
 
     @field_validator("selected_folds")
     @classmethod
