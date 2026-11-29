@@ -1,0 +1,36 @@
+{
+  "epochs": 200,
+  "batch_size": 128,
+  "dataloader_workers": -1,
+  "prefetch_factor": null,
+  "learning_rate": 1e-4,
+  "weight_decay": 1e-4,
+  "use_amp": true,
+  "ckpt_dir": "checkpoint/",
+  "monitor": "loss",
+  "early_stopping": true,
+  "patience": 30,
+  "delta": 0.0,
+  "cache_mode": "ram",
+  "image_cache_dir": "/marimo/image_cache",
+  "model": {
+    "backbone": "ConvNeXtTiny",
+    "pretrained": true,
+    "num_classes": 36
+  },
+  "dataset_splitter": {
+    "dataset_path": "/marimo/Tricascade_Waste_Dataset",
+    "seed": 42,
+    "evaluation_mode": "cross_validation",
+    "split_strategy": "stratified",
+    "num_folds": 10,
+    "val_ratio_of_dev": 0.1111111111111111,
+    "selected_folds": null,
+    "fold_index": null,
+    "use_existing_splits": true,
+    "save_results": true
+  },
+  "image_features": {
+    "image_size": 224
+  }
+}

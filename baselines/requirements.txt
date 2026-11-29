@@ -1,0 +1,11 @@
+torch
+torchvision
+timm
+opencv-python
+numpy
+pydantic
+scikit-learn
+tqdm
+matplotlib
+huggingface_hub
+thop
