@@ -1,6 +1,6 @@
 {
-  "epochs": 200,
-  "batch_size": 128,
+  "epochs": 100,
+  "batch_size": 64,
   "dataloader_workers": -1,
   "prefetch_factor": null,
   "learning_rate": 1e-4,
@@ -9,7 +9,7 @@
   "ckpt_dir": "checkpoint/",
   "monitor": "loss",
   "early_stopping": true,
-  "patience": 30,
+  "patience": 15,
   "delta": 0.0,
   "cache_mode": "ram",
   "image_cache_dir": "/marimo/image_cache",

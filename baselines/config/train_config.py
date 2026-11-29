@@ -106,12 +106,12 @@ class SplitterConfig(BaseModel):
 class ImageTrainConfig(BaseModel):
     """Unified training configuration for 36-class TriCascade Waste Classification."""
 
-    epochs: int = Field(default=200, gt=0, description="Maximum training epochs per fold.")
-    batch_size: int = Field(default=128, gt=0, description="Mini-batch size.")
+    epochs: int = Field(default=100, gt=0, description="Maximum training epochs per fold.")
+    batch_size: int = Field(default=64, gt=0, description="Mini-batch size.")
     dataloader_workers: int = Field(
         default=-1,
         ge=-1,
-        description="Number of DataLoader workers (-1 selects automatically based on OS/CPU).",
+        description="Number of DataLoader workers (-1 selects automatically matching U_FFIA27K_video).",
     )
     prefetch_factor: Optional[int] = Field(
         default=None,
@@ -126,7 +126,7 @@ class ImageTrainConfig(BaseModel):
         description="Validation metric to monitor for best checkpoint & early stopping: 'loss' or 'accuracy'.",
     )
     early_stopping: bool = Field(default=True, description="Enable/disable EarlyStopping.")
-    patience: int = Field(default=30, gt=0, description="Early stopping patience epochs.")
+    patience: int = Field(default=15, gt=0, description="Early stopping patience epochs.")
     delta: float = Field(default=0.0, ge=0.0, description="Minimum improvement threshold for early stopping.")
     cache_mode: Literal["ram", "disk", "none"] = Field(
         default="ram",

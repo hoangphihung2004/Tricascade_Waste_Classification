@@ -135,7 +135,11 @@ class SharedRAMImageCache:
 
 
 def resolve_dataloader_workers(requested_workers: int, cache_mode: str) -> int:
-    """Resolve DataLoader num_workers safely across Linux (Marimo) and Windows."""
+    """
+    Resolve DataLoader num_workers matching U_FFIA27K_video exactly:
+      -1 -> 0 if cpu <= 0; max_cpu // 2 if max_cpu == 2; else (max_cpu // 2) + 1.
+    On Windows with cache_mode='ram', falls back to 0 to avoid pickling RAM cache under spawn.
+    """
     is_windows = platform.system().lower() == "windows"
     if is_windows and cache_mode == "ram":
         if requested_workers > 0:
@@ -145,10 +149,12 @@ def resolve_dataloader_workers(requested_workers: int, cache_mode: str) -> int:
     if requested_workers >= 0:
         return requested_workers
 
-    cpu_count = os.cpu_count() or 4
-    if is_windows:
-        return min(4, max(0, cpu_count // 2))
-    return min(8, max(2, cpu_count // 2))
+    max_cpu = os.cpu_count()
+    if max_cpu is None or max_cpu <= 0:
+        return 0
+    if max_cpu == 2:
+        return max_cpu // 2
+    return (max_cpu // 2) + 1
 
 
 class WasteImageDataset(Dataset):
@@ -212,7 +218,7 @@ class WasteImageDataLoader:
 
     def __init__(
         self,
-        batch_size: int = 128,
+        batch_size: int = 64,
         dataloader_workers: int = -1,
         prefetch_factor: Optional[int] = None,
         cache_mode: str = "ram",
@@ -248,7 +254,8 @@ class WasteImageDataLoader:
                 image_size=self.image_size,
             )
             all_paths = [r["relative_path"] for rows in self.splits.values() for r in rows]
-            self.shared_ram_cache.preload(all_paths)
+            preload_workers = self.dataloader_workers if self.dataloader_workers > 0 else 1
+            self.shared_ram_cache.preload(all_paths, max_workers=preload_workers)
         else:
             self.shared_ram_cache = None
 
