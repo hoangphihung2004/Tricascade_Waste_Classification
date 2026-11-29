@@ -36,11 +36,16 @@ logger = logging.getLogger(__name__)
 
 
 def seed_everything(seed: int) -> None:
+    os.environ["PYTHONHASHSEED"] = str(seed)
+    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
     if torch.cuda.is_available():
+        torch.cuda.manual_seed(seed)
         torch.cuda.manual_seed_all(seed)
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
 
 
 def validate_backbone_config(config: TrainConfig) -> None:
@@ -78,8 +83,8 @@ def run_single_fold_training(
     fold_index: Optional[int],
     shared_ram_cache: Optional[SharedRAMImageCache] = None,
 ) -> tuple[str, str]:
-    seed_offset = fold_index if fold_index is not None else 0
-    seed_everything(config.dataset_splitter.seed + seed_offset)
+    fold_seed = config.seed + (fold_index if fold_index is not None else 0)
+    seed_everything(fold_seed)
 
     loader_manager = WasteImageDataLoader(
         batch_size=config.batch_size,
@@ -88,6 +93,7 @@ def run_single_fold_training(
         cache_mode=config.cache_mode,
         image_cache_dir=config.image_cache_dir,
         image_size=config.image_features.image_size,
+        seed=fold_seed,
         splitter_config=config.dataset_splitter,
         shared_ram_cache=shared_ram_cache,
     )
@@ -96,6 +102,8 @@ def run_single_fold_training(
     val_loader = loader_manager.get_dataloader(split="val", shuffle=False)
     test_loader = loader_manager.get_dataloader(split="test", shuffle=False)
 
+    # Re-seed right before backbone construction so classifier head weight init is identical across runs
+    seed_everything(fold_seed)
     backbone = build_backbone(config)
     model = ImageModel(backbone=backbone).to(device)
     model_name = model.get_name()
@@ -152,6 +160,7 @@ def main() -> None:
     logger.info("==================================================")
     logger.info("Launching TriCascade 36-Class Waste Baseline Training:")
     logger.info(f"  - Device:           {torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'CPU'} ({device})")
+    logger.info(f"  - Seed (Train/Data):{config.seed} / {config.dataset_splitter.seed} (cuDNN deterministic=True)")
     logger.info(f"  - Backbone:         {config.model.backbone} (pretrained={config.model.pretrained})")
     logger.info(f"  - Image Size:       {config.image_features.image_size}x{config.image_features.image_size} (OpenCV INTER_LINEAR)")
     logger.info(f"  - Cache Mode:       {config.cache_mode}")

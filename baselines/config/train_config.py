@@ -106,6 +106,11 @@ class SplitterConfig(BaseModel):
 class ImageTrainConfig(BaseModel):
     """Unified training configuration for 36-class TriCascade Waste Classification."""
 
+    seed: int = Field(
+        default=42,
+        ge=0,
+        description="Random seed for weight initialization, augmentation, DataLoader shuffling, and cuDNN determinism.",
+    )
     epochs: int = Field(default=100, gt=0, description="Maximum training epochs per fold.")
     batch_size: int = Field(default=64, gt=0, description="Mini-batch size.")
     dataloader_workers: int = Field(

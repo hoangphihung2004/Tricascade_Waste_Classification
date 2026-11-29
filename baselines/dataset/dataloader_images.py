@@ -3,6 +3,7 @@ import logging
 import os
 import pickle
 import platform
+import random
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -134,6 +135,13 @@ class SharedRAMImageCache:
         )
 
 
+def _seed_worker(worker_id: int) -> None:
+    """Ensure deterministic NumPy and Python RNG state inside each PyTorch DataLoader worker."""
+    worker_seed = torch.initial_seed() % (2 ** 32)
+    np.random.seed(worker_seed)
+    random.seed(worker_seed)
+
+
 def resolve_dataloader_workers(requested_workers: int, cache_mode: str) -> int:
     """
     Resolve DataLoader num_workers matching U_FFIA27K_video exactly:
@@ -224,6 +232,7 @@ class WasteImageDataLoader:
         cache_mode: str = "ram",
         image_cache_dir: str = DEFAULT_IMAGE_CACHE_ROOT,
         image_size: int = 224,
+        seed: int = 42,
         splitter_config: Optional[SplitterConfig] = None,
         shared_ram_cache: Optional[SharedRAMImageCache] = None,
     ) -> None:
@@ -234,6 +243,7 @@ class WasteImageDataLoader:
         self.cache_mode = cache_mode
         self.image_cache_dir = image_cache_dir
         self.image_size = int(image_size)
+        self.seed = int(seed)
         self.dataloader_workers = resolve_dataloader_workers(dataloader_workers, cache_mode)
         self.prefetch_factor = prefetch_factor
         self.splitter_config = splitter_config or SplitterConfig()
@@ -283,12 +293,17 @@ class WasteImageDataLoader:
             shared_ram_cache=self.shared_ram_cache,
         )
 
+        generator = torch.Generator()
+        generator.manual_seed(self.seed)
+
         kwargs: Dict[str, Any] = {
             "dataset": dataset,
             "batch_size": self.batch_size,
             "shuffle": shuffle,
             "drop_last": drop_last,
             "num_workers": self.dataloader_workers,
+            "worker_init_fn": _seed_worker,
+            "generator": generator,
             "pin_memory": torch.cuda.is_available(),
             "persistent_workers": self.dataloader_workers > 0,
         }
