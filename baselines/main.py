@@ -1,4 +1,3 @@
-import argparse
 import copy
 import json
 import logging
@@ -6,7 +5,7 @@ import os
 import random
 import sys
 from pathlib import Path
-from typing import List, Optional
+from typing import Optional
 
 # Ensure baselines root is in sys.path
 project_root = str(Path(__file__).resolve().parent)
@@ -78,7 +77,6 @@ def run_single_fold_training(
     device: torch.device,
     fold_index: Optional[int],
     shared_ram_cache: Optional[SharedRAMImageCache] = None,
-    max_batches: Optional[int] = None,
 ) -> tuple[str, str]:
     seed_offset = fold_index if fold_index is not None else 0
     seed_everything(config.dataset_splitter.seed + seed_offset)
@@ -125,7 +123,6 @@ def run_single_fold_training(
         optimizer=optimizer,
         train_config_path=runtime_cfg_path,
         class_names=CLASS_NAMES,
-        max_batches=max_batches,
     )
     trainer.fit()
 
@@ -134,52 +131,13 @@ def run_single_fold_training(
     return os.path.join(config.ckpt_dir if config.ckpt_dir else "checkpoint", model_name), model_name
 
 
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="TriCascade 36-Class Waste Classification Baselines Runner")
-    parser.add_argument("--config", type=str, default="config/train_config.json", help="Path to train_config.json")
-    parser.add_argument(
-        "--upload-config",
-        type=str,
-        default="config/artifact_upload_config.json",
-        help="Path to artifact_upload_config.json",
-    )
-    parser.add_argument("--backbone", type=str, default=None, help="Override model.backbone")
-    parser.add_argument("--folds", type=int, nargs="+", default=None, help="Specific fold indices, e.g. --folds 0 1 2")
-    parser.add_argument("--monitor", type=str, choices=["loss", "accuracy"], default=None, help="Override monitor mode")
-    parser.add_argument("--epochs", type=int, default=None, help="Override epochs")
-    parser.add_argument("--dataset-path", type=str, default=None, help="Override dataset_splitter.dataset_path")
-    parser.add_argument("--no-upload", action="store_true", help="Disable Hugging Face artifact upload")
-    parser.add_argument("--smoke-test", action="store_true", help="Fast 1-epoch, 2-batch smoke test on first selected fold")
-    return parser.parse_args()
-
-
 def main() -> None:
-    args = parse_args()
-    config = TrainConfig.from_json(args.config)
+    train_config_path = "config/train_config.json"
+    artifact_upload_config_path = "config/artifact_upload_config.json"
 
-    if args.backbone is not None:
-        config.model.backbone = args.backbone
-    if args.folds is not None:
-        config.dataset_splitter.selected_folds = sorted(set(args.folds))
-    if args.monitor is not None:
-        config.monitor = args.monitor
-    if args.epochs is not None:
-        config.epochs = args.epochs
-    if args.dataset_path is not None:
-        config.dataset_splitter.dataset_path = args.dataset_path
-
-    max_batches = None
-    if args.smoke_test:
-        config.epochs = 1
-        config.batch_size = min(config.batch_size, 16)
-        config.model.pretrained = False
-        if config.dataset_splitter.selected_folds is None:
-            config.dataset_splitter.selected_folds = [0]
-        else:
-            config.dataset_splitter.selected_folds = [config.dataset_splitter.selected_folds[0]]
-        max_batches = 2
-
+    config = TrainConfig.from_json(train_config_path)
     validate_backbone_config(config)
+
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
     if config.dataset_splitter.evaluation_mode == "cross_validation":
@@ -224,11 +182,10 @@ def main() -> None:
             fold_config.dataset_splitter.fold_index = fold_index
             fold_output_dir, active_model_name = run_single_fold_training(
                 config=fold_config,
-                train_config_path=args.config,
+                train_config_path=train_config_path,
                 device=device,
                 fold_index=fold_index,
                 shared_ram_cache=shared_ram_cache,
-                max_batches=max_batches,
             )
             model_dir = str(Path(fold_output_dir).parent)
 
@@ -237,18 +194,14 @@ def main() -> None:
     else:
         out_dir, active_model_name = run_single_fold_training(
             config=copy.deepcopy(config),
-            train_config_path=args.config,
+            train_config_path=train_config_path,
             device=device,
             fold_index=None,
             shared_ram_cache=shared_ram_cache,
-            max_batches=max_batches,
         )
         model_dir = out_dir
 
-    artifact_upload_config = ArtifactUploadConfig.from_json(args.upload_config)
-    if args.no_upload or args.smoke_test:
-        artifact_upload_config.enabled = False
-
+    artifact_upload_config = ArtifactUploadConfig.from_json(artifact_upload_config_path)
     upload_artifact_if_enabled(
         upload_config=artifact_upload_config,
         config=config,

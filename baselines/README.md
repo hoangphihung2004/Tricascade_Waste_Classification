@@ -4,8 +4,11 @@
 
 ## Key Design
 
+* **100% Config-Driven:** Mọi tham số (`backbone`, `monitor`, `epochs`, `selected_folds`, `cache_mode`, `image_size`, HF upload) đều chỉnh trực tiếp trong `config/train_config.json` và `config/artifact_upload_config.json` — không truyền cờ dòng lệnh.
 * **Dataset:** `35,264` images across `36` classes (`00_Foods` → `35_Spray_Can`).
 * **Evaluation Protocol:** Stratified 10-Fold Cross-Validation (`80% Train : 10% Val : 10% Test` per fold; union of 10 test folds covers `100% = 35,264` images with zero leakage).
+  * Chạy cả 10 folds: đặt `"selected_folds": null` trong `config/train_config.json`.
+  * Chạy từng fold / nhóm fold: đặt `"selected_folds": [0]` hoặc `[0, 1, 2]` trong `config/train_config.json`.
 * **Jetson-Safe Preprocessing:** OpenCV (`cv2.imdecode` → `BGR2RGB` → `cv2.resize(224, 224, INTER_LINEAR)`) + standard `torchvision.transforms.Compose` (`ToTensor` + ImageNet `Normalize`).
 * **Shared RAM Cache:** `cache_mode="ram"` preloads all `224×224 uint8` RGB images once (~5.3 GB RAM) and shares the cache across all folds.
 * **Monitoring:** 2 modes (`"loss"` or `"accuracy"`).
@@ -15,19 +18,11 @@
 ## Usage on Marimo
 
 ```bash
-# 1. Install dependencies
 cd /marimo/Tricascade_Waste_Classification/baselines
+pip install --upgrade pip
 pip install -r requirements.txt
-
-# 2. Run all 10 folds (config default: selected_folds = null)
-python main.py
-
-# 3. Run specific fold(s) or override backbone / monitor mode
-python main.py --backbone ConvNeXtTiny --folds 0
-python main.py --backbone EfficientNetB0 --folds 0 1 2 --monitor accuracy
-
-# 4. Aggregate 10 folds collected from separate runs
-python aggregate_cv.py --model-dir checkpoint/convnext_tiny --num-folds 10
+nohup python main.py > main.log 2>&1 &
+tail -n +1 -f main.log
 ```
 
 ## Available Backbones (`MODEL_REGISTRY`)

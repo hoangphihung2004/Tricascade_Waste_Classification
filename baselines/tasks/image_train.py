@@ -50,7 +50,6 @@ class ImageTrainer:
         optimizer: Optional[optim.Optimizer] = None,
         train_config_path: str = "config/train_config.json",
         class_names: Optional[List[str]] = None,
-        max_batches: Optional[int] = None,
     ) -> None:
         self.model = model
         self.train_loader = train_loader
@@ -60,7 +59,6 @@ class ImageTrainer:
         self.device = device
         self.class_names = list(class_names or CLASS_NAMES)
         self.num_classes = len(self.class_names)
-        self.max_batches = max_batches
         self.use_amp = bool(config.use_amp and device.type == "cuda")
 
         model_name = model.get_name() if hasattr(model, "get_name") else model.__class__.__name__.lower()
@@ -153,10 +151,7 @@ class ImageTrainer:
         all_targets = []
 
         pbar = tqdm(self.train_loader, desc=f"Epoch {epoch}/{self.config.epochs} [Train]", leave=False)
-        for batch_idx, batch in enumerate(pbar):
-            if self.max_batches is not None and batch_idx >= self.max_batches:
-                break
-
+        for batch in pbar:
             images = batch["image"].to(self.device, non_blocking=True)
             targets = batch["target"].to(self.device, non_blocking=True).long()
 
@@ -201,16 +196,6 @@ class ImageTrainer:
             "mAP": train_mAP,
         }
 
-    def _limited_loader(self, loader: Any):
-        if self.max_batches is None:
-            return loader
-        batches = []
-        for idx, batch in enumerate(loader):
-            if idx >= self.max_batches:
-                break
-            batches.append(batch)
-        return batches
-
     def fit(self) -> None:
         img_size = self.config.image_features.image_size
         complexity = profile_model_complexity(
@@ -226,14 +211,11 @@ class ImageTrainer:
         best_val_mAP = 0.0
         best_val_statistics: Optional[Dict[str, Any]] = None
 
-        val_eval_source = self._limited_loader(self.val_loader)
-        test_eval_source = self._limited_loader(self.test_loader)
-
         train_start_time = time.perf_counter()
 
         for epoch in range(1, self.config.epochs + 1):
             train_metrics = self._train_one_epoch(epoch)
-            val_statistics = self.evaluator.evaluate(val_eval_source, criterion=self.criterion)
+            val_statistics = self.evaluator.evaluate(self.val_loader, criterion=self.criterion)
 
             val_loss = float(val_statistics["loss"])
             val_acc = float(val_statistics["accuracy"])
@@ -307,7 +289,7 @@ class ImageTrainer:
         self.model.load_state_dict(checkpoint["model_state_dict"])
         self.model.eval()
 
-        test_statistics = self.evaluator.evaluate(test_eval_source, criterion=self.criterion)
+        test_statistics = self.evaluator.evaluate(self.test_loader, criterion=self.criterion)
         logger.info(
             f"TEST Results -> Acc={test_statistics['accuracy']:.4f} | "
             f"F1(Macro)={test_statistics['f1_macro']:.4f} | "
