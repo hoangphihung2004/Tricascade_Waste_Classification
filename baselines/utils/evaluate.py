@@ -20,12 +20,11 @@ class ImageEvaluator:
     36x36 Confusion Matrix, per-class metrics, and classification report.
     """
 
-    def __init__(self, model: nn.Module, class_names: List[str], use_amp: bool = True) -> None:
+    def __init__(self, model: nn.Module, class_names: List[str]) -> None:
         self.model = model
         self.class_names = list(class_names)
         self.num_classes = len(self.class_names)
         self.device = next(model.parameters()).device
-        self.use_amp = bool(use_amp and self.device.type == "cuda")
 
     def evaluate(self, data_loader: Any, criterion: nn.Module = None) -> Dict[str, Any]:
         self.model.eval()
@@ -42,15 +41,13 @@ class ImageEvaluator:
                     targets = targets.argmax(dim=1)
                 targets = targets.long()
 
-                amp_device = "cuda" if self.device.type == "cuda" else "cpu"
-                with torch.amp.autocast(device_type=amp_device, enabled=self.use_amp):
-                    outputs = self.model(images)
-                    logits = outputs["logits"] if isinstance(outputs, dict) else outputs
-                    if criterion is not None:
-                        loss_sum += float(criterion(logits, targets).item())
-                        num_batches += 1
+                outputs = self.model(images)
+                logits = outputs["logits"] if isinstance(outputs, dict) else outputs
+                if criterion is not None:
+                    loss_sum += float(criterion(logits, targets).item())
+                    num_batches += 1
 
-                probs = torch.softmax(logits.float(), dim=1)
+                probs = torch.softmax(logits, dim=1)
                 all_probs.append(probs.cpu().numpy())
                 all_targets.append(targets.cpu().numpy())
 

@@ -119,7 +119,6 @@ class ImageTrainConfig(BaseModel):
     )
     learning_rate: float = Field(default=1e-4, gt=0.0, description="AdamW/Adam initial learning rate.")
     weight_decay: float = Field(default=1e-4, ge=0.0, description="Weight decay for AdamW optimizer.")
-    use_amp: bool = Field(default=True, description="Enable automatic mixed precision on CUDA.")
     ckpt_dir: str = Field(default="checkpoint/", description="Directory to save fold checkpoints and logs.")
     monitor: Literal["loss", "accuracy"] = Field(
         default="loss",

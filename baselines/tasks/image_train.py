@@ -32,7 +32,7 @@ class ImageTrainer:
     Unified OOP Trainer for 36-class TriCascade Waste Classification.
     Supports:
       - Monitor modes: 'loss' (val_loss min) or 'accuracy' (val_accuracy max)
-      - Automatic Mixed Precision (AMP) on CUDA
+      - Full FP32 precision training and evaluation
       - EarlyStopping & best checkpointing (image_best.pt)
       - Complexity profiling (Params M, GFLOPs via thop on deepcopy, Model Size MB)
       - Inference latency & FPS measurement
@@ -59,7 +59,6 @@ class ImageTrainer:
         self.device = device
         self.class_names = list(class_names or CLASS_NAMES)
         self.num_classes = len(self.class_names)
-        self.use_amp = bool(config.use_amp and device.type == "cuda")
 
         model_name = model.get_name() if hasattr(model, "get_name") else model.__class__.__name__.lower()
         base_dir = config.ckpt_dir if config.ckpt_dir else "checkpoint"
@@ -80,16 +79,10 @@ class ImageTrainer:
             lr=config.learning_rate,
             weight_decay=config.weight_decay,
         )
-        self.scaler = (
-            torch.amp.GradScaler("cuda", enabled=self.use_amp)
-            if hasattr(torch, "amp") and hasattr(torch.amp, "GradScaler")
-            else torch.cuda.amp.GradScaler(enabled=self.use_amp)
-        )
 
         self.evaluator = ImageEvaluator(
             model=self.model,
             class_names=self.class_names,
-            use_amp=self.use_amp,
         )
         self.history_logger = HistoryLogger(log_dir=self.ckpt_dir, class_names=self.class_names)
 
@@ -156,22 +149,19 @@ class ImageTrainer:
             targets = batch["target"].to(self.device, non_blocking=True).long()
 
             self.optimizer.zero_grad(set_to_none=True)
-            amp_device = "cuda" if self.device.type == "cuda" else "cpu"
-            with torch.amp.autocast(device_type=amp_device, enabled=self.use_amp):
-                outputs = self.model(images)
-                logits = outputs["logits"] if isinstance(outputs, dict) else outputs
-                loss = self.criterion(logits, targets)
+            outputs = self.model(images)
+            logits = outputs["logits"] if isinstance(outputs, dict) else outputs
+            loss = self.criterion(logits, targets)
 
-            self.scaler.scale(loss).backward()
-            self.scaler.step(self.optimizer)
-            self.scaler.update()
+            loss.backward()
+            self.optimizer.step()
 
             loss_val = float(loss.item())
             loss_sum += loss_val
             num_batches += 1
 
             with torch.no_grad():
-                probs = torch.softmax(logits.detach().float(), dim=1)
+                probs = torch.softmax(logits.detach(), dim=1)
                 all_probs.append(probs.cpu().numpy())
                 all_targets.append(targets.detach().cpu().numpy())
 
