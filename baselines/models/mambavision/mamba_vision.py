@@ -57,8 +57,6 @@ def _selective_scan_ref(
     is_variable_C = C.dim() >= 3
     B = B.float()
     C = C.float()
-    x = A.new_zeros((batch, dim, dstate))
-    ys = []
     deltaA = torch.exp(torch.einsum("bdl,dn->bdln", delta, A))
     if not is_variable_B:
         deltaB_u = torch.einsum("bdl,dn,bdl->bdln", delta, B, u)
@@ -70,20 +68,29 @@ def _selective_scan_ref(
             deltaB_u = torch.einsum("bdl,bdnl,bdl->bdln", delta, B, u)
     if is_variable_C and C.dim() == 4:
         C = repeat(C, "B G N L -> B (G H) N L", H=dim // C.shape[1])
-    last_state = None
-    for i in range(u.shape[2]):
-        x = deltaA[:, :, i] * x + deltaB_u[:, :, i]
-        if not is_variable_C:
-            y = torch.einsum("bdn,dn->bd", x, C)
-        else:
-            if C.dim() == 3:
-                y = torch.einsum("bdn,bn->bd", x, C[:, :, i])
-            else:
-                y = torch.einsum("bdn,bdn->bd", x, C[:, :, :, i])
-        if i == u.shape[2] - 1:
-            last_state = x
-        ys.append(y)
-    y = torch.stack(ys, dim=2)
+
+    # Hillis-Steele parallel prefix scan: O(log2(L)) steps (8 steps for L=196) instead of O(L) sequential loop
+    seq_len = u.shape[2]
+    a_scan = deltaA
+    b_scan = deltaB_u
+    step = 1
+    while step < seq_len:
+        a_prev = a_scan[:, :, :-step]
+        b_prev = b_scan[:, :, :-step]
+        a_curr = a_scan[:, :, step:]
+        b_curr = b_scan[:, :, step:]
+        a_scan = torch.cat([a_scan[:, :, :step], a_curr * a_prev], dim=2)
+        b_scan = torch.cat([b_scan[:, :, :step], a_curr * b_prev + b_curr], dim=2)
+        step *= 2
+
+    last_state = b_scan[:, :, -1]
+    if not is_variable_C:
+        y = torch.einsum("bdln,dn->bdl", b_scan, C)
+    elif C.dim() == 3:
+        y = torch.einsum("bdln,bnl->bdl", b_scan, C)
+    else:
+        y = torch.einsum("bdln,bdnl->bdl", b_scan, C)
+
     out = y if D is None else y + u * rearrange(D, "d -> d 1")
     if z is not None:
         out = out * F.silu(z)

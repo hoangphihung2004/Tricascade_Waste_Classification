@@ -71,7 +71,27 @@ def _ensure_mamba_ssm_cuda() -> None:
         env["MAX_JOBS"] = max_jobs
         env["MAMBA_FORCE_BUILD"] = "TRUE"
         env["MAMBA_KEEP_CUDA_BUILD"] = "TRUE"
-        env.setdefault("NVCC_APPEND_FLAGS", "--allow-unsupported-compiler")
+
+        # Locate CUDA 13 CCCL headers (nv/target) moved under nvidia/cu13/include/cccl
+        cccl_candidates = [
+            os.path.join(p, "nvidia", "cu13", "include", "cccl")
+            for p in sys.path
+            if p
+        ] + [
+            "/usr/local/cuda/include/cccl",
+            "/usr/local/cuda-13.0/include/cccl",
+        ]
+        cccl_dirs = list(dict.fromkeys(d for d in cccl_candidates if os.path.isdir(d)))
+        nvcc_flags = env.get("NVCC_APPEND_FLAGS", "--allow-unsupported-compiler")
+        for d in cccl_dirs:
+            if f"-I{d}" not in nvcc_flags:
+                nvcc_flags = f"{nvcc_flags} -I{d}".strip()
+        env["NVCC_APPEND_FLAGS"] = nvcc_flags
+        if cccl_dirs:
+            extra_inc = ":".join(cccl_dirs)
+            env["CPLUS_INCLUDE_PATH"] = f"{extra_inc}:{env['CPLUS_INCLUDE_PATH']}" if env.get("CPLUS_INCLUDE_PATH") else extra_inc
+            env["CPATH"] = f"{extra_inc}:{env['CPATH']}" if env.get("CPATH") else extra_inc
+            logger.info(f"Added CUDA 13 CCCL include path(s): {cccl_dirs}")
 
         logger.info(f"Compiling mamba-ssm for TORCH_CUDA_ARCH_LIST='{arch}' with MAX_JOBS={max_jobs}...")
         subprocess.run(
