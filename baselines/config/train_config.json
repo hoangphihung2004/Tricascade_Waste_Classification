@@ -18,8 +18,8 @@
     "num_classes": 36
   },
   "loss": {
-    "type": "weighted_ce",
-    "weight_mode": "balanced",
+    "type": "focal",
+    "weight_mode": "none",
     "gamma": 2.0,
     "label_smoothing": 0.0
   },
