@@ -92,6 +92,7 @@ def _selective_scan_ref(
 
 
 try:
+    import selective_scan_cuda  # noqa: F401
     from mamba_ssm.ops.selective_scan_interface import selective_scan_fn
 except ImportError:
     selective_scan_fn = _selective_scan_ref

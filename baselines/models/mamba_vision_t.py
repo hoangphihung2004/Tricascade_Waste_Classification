@@ -30,10 +30,11 @@ def _ensure_mamba_ssm_cuda() -> None:
     _MAMBA_SSM_CHECKED = True
 
     try:
+        import selective_scan_cuda  # noqa: F401
         from mamba_ssm.ops.selective_scan_interface import selective_scan_fn
 
         mv_mod.selective_scan_fn = selective_scan_fn
-        logger.info("mamba-ssm CUDA kernel detected and active for MambaVisionT.")
+        logger.info("mamba-ssm CUDA kernel (selective_scan_cuda) detected and active for MambaVisionT.")
         return
     except ImportError:
         pass
@@ -69,6 +70,7 @@ def _ensure_mamba_ssm_cuda() -> None:
         env["TORCH_CUDA_ARCH_LIST"] = arch
         env["MAX_JOBS"] = max_jobs
         env["MAMBA_FORCE_BUILD"] = "TRUE"
+        env["MAMBA_KEEP_CUDA_BUILD"] = "TRUE"
         env.setdefault("NVCC_APPEND_FLAGS", "--allow-unsupported-compiler")
 
         logger.info(f"Compiling mamba-ssm for TORCH_CUDA_ARCH_LIST='{arch}' with MAX_JOBS={max_jobs}...")
@@ -89,13 +91,15 @@ def _ensure_mamba_ssm_cuda() -> None:
         )
 
         importlib.invalidate_caches()
+        import selective_scan_cuda  # noqa: F401
         from mamba_ssm.ops.selective_scan_interface import selective_scan_fn
 
         mv_mod.selective_scan_fn = selective_scan_fn
-        logger.info(f"mamba-ssm CUDA kernel installed and activated successfully: {selective_scan_fn}")
+        logger.info(f"mamba-ssm CUDA kernel (selective_scan_cuda) installed and activated: {selective_scan_fn}")
     except Exception as exc:
+        mv_mod.selective_scan_fn = mv_mod._selective_scan_ref
         logger.warning(
-            f"Auto-build of mamba-ssm failed ({exc}). "
+            f"Auto-build of selective_scan_cuda failed ({exc}). "
             "Falling back to pure-PyTorch _selective_scan_ref for MambaVisionT."
         )
     finally:
