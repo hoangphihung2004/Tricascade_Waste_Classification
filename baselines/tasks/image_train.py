@@ -16,11 +16,12 @@ from tqdm import tqdm
 from config import ImageTrainConfig
 from dataset import CLASS_NAMES
 from utils import (
+    DynamicGradAdaptiveCELoss,
     EarlyStopping,
     HistoryLogger,
     ImageEvaluator,
     InferenceTimer,
-    WasteCELoss,
+    build_loss_criterion,
     profile_model_complexity,
 )
 
@@ -73,7 +74,12 @@ class ImageTrainer:
         os.makedirs(self.ckpt_dir, exist_ok=True)
         self._backup_configs_and_splits(train_config_path)
 
-        self.criterion = WasteCELoss()
+        self.criterion, self.grad_params = build_loss_criterion(
+            loss_config=config.loss,
+            model=self.model,
+            num_classes=self.num_classes,
+            device=self.device,
+        )
         self.optimizer = optimizer or optim.AdamW(
             self.model.parameters(),
             lr=config.learning_rate,
@@ -151,7 +157,10 @@ class ImageTrainer:
             self.optimizer.zero_grad(set_to_none=True)
             outputs = self.model(images)
             logits = outputs["logits"] if isinstance(outputs, dict) else outputs
-            loss = self.criterion(logits, targets)
+            if isinstance(self.criterion, DynamicGradAdaptiveCELoss):
+                loss = self.criterion.compute_train_loss(logits, targets, grad_params=self.grad_params)
+            else:
+                loss = self.criterion(logits, targets)
 
             loss.backward()
             self.optimizer.step()

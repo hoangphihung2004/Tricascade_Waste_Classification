@@ -20,7 +20,12 @@ __all__ = [
 try:
     from .evaluate import ImageEvaluator
     from .inference_timer import InferenceTimer, profile_model_complexity
-    from .losses import WasteCELoss
+    from .losses import (
+        DynamicGradAdaptiveCELoss,
+        WasteCELoss,
+        build_loss_criterion,
+        resolve_grad_params,
+    )
 
     __all__.extend(
         [
@@ -28,6 +33,9 @@ try:
             "InferenceTimer",
             "profile_model_complexity",
             "WasteCELoss",
+            "DynamicGradAdaptiveCELoss",
+            "resolve_grad_params",
+            "build_loss_criterion",
         ]
     )
 except ImportError:

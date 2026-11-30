@@ -10,6 +10,42 @@ logger = logging.getLogger(__name__)
 DEFAULT_IMAGE_CACHE_ROOT = "/marimo/image_cache"
 VALID_CACHE_MODES = ("ram", "disk", "none")
 VALID_MONITOR_MODES = ("loss", "accuracy")
+VALID_LOSS_TYPES = ("ce", "grad_adaptive_ce_orig", "grad_adaptive_ce_v2")
+VALID_GRAD_SCOPES = ("all", "head")
+VALID_WEIGHT_FORMULAS = ("softmax_scaled", "additive_norm")
+
+
+class LossConfig(BaseModel):
+    """Configuration for Dynamic Hard-Class Gradient-Adaptive CE Loss."""
+
+    type: Literal["ce", "grad_adaptive_ce_orig", "grad_adaptive_ce_v2"] = Field(
+        default="grad_adaptive_ce_orig",
+        description="Loss type: 'ce', 'grad_adaptive_ce_orig' (original proposed), or 'grad_adaptive_ce_v2' (refined).",
+    )
+    top_k: int = Field(
+        default=3,
+        ge=1,
+        description="Number of hardest classes per mini-batch selected for gradient-adaptive weighting.",
+    )
+    grad_scope: Literal["all", "head"] = Field(
+        default="all",
+        description="Parameters used for gradient norm: 'all' (full model) or 'head' (final classifier linear layer).",
+    )
+    weight_formula: Literal["softmax_scaled", "additive_norm"] = Field(
+        default="softmax_scaled",
+        description="Weight mapping: 'softmax_scaled' (softmax(g)*K) or 'additive_norm' (1 + lambda*softmax(g/mean(g))).",
+    )
+    boost_lambda: float = Field(
+        default=1.0,
+        ge=0.0,
+        description="Boost scale lambda for 'additive_norm' formula (ignored for 'softmax_scaled').",
+    )
+    label_smoothing: float = Field(
+        default=0.0,
+        ge=0.0,
+        lt=1.0,
+        description="Optional label smoothing factor in [0.0, 1.0).",
+    )
 
 
 class ImageFeaturesConfig(BaseModel):
@@ -153,6 +189,7 @@ class ImageTrainConfig(BaseModel):
     )
 
     model: ModelConfig = Field(default_factory=ModelConfig)
+    loss: LossConfig = Field(default_factory=LossConfig)
     dataset_splitter: SplitterConfig = Field(default_factory=SplitterConfig)
     image_features: ImageFeaturesConfig = Field(default_factory=ImageFeaturesConfig)
 

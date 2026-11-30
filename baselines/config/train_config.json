@@ -1,7 +1,7 @@
 {
   "seed": 42,
   "epochs": 100,
-  "batch_size": 64,
+  "batch_size": 32,
   "dataloader_workers": -1,
   "prefetch_factor": null,
   "learning_rate": 1e-4,
@@ -16,6 +16,14 @@
     "backbone": "ConvNeXtTiny",
     "pretrained": true,
     "num_classes": 36
+  },
+  "loss": {
+    "type": "grad_adaptive_ce_orig",
+    "top_k": 3,
+    "grad_scope": "all",
+    "weight_formula": "softmax_scaled",
+    "boost_lambda": 1.0,
+    "label_smoothing": 0.0
   },
   "dataset_splitter": {
     "dataset_path": "/marimo/Tricascade_Waste_Dataset",
