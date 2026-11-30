@@ -18,10 +18,10 @@
     "num_classes": 36
   },
   "loss": {
-    "type": "grad_adaptive_ce_orig",
+    "type": "grad_adaptive_ce_v2",
     "top_k": 3,
-    "grad_scope": "all",
-    "weight_formula": "softmax_scaled",
+    "grad_scope": "head",
+    "weight_formula": "additive_norm",
     "boost_lambda": 1.0,
     "label_smoothing": 0.0
   },
