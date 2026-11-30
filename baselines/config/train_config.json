@@ -17,6 +17,12 @@
     "pretrained": true,
     "num_classes": 36
   },
+  "loss": {
+    "type": "weighted_ce",
+    "weight_mode": "balanced",
+    "gamma": 2.0,
+    "label_smoothing": 0.0
+  },
   "dataset_splitter": {
     "dataset_path": "/marimo/Tricascade_Waste_Dataset",
     "seed": 42,

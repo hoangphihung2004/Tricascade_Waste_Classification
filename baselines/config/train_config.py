@@ -10,6 +10,32 @@ logger = logging.getLogger(__name__)
 DEFAULT_IMAGE_CACHE_ROOT = "/marimo/image_cache"
 VALID_CACHE_MODES = ("ram", "disk", "none")
 VALID_MONITOR_MODES = ("loss", "accuracy")
+VALID_LOSS_TYPES = ("ce", "weighted_ce", "focal")
+VALID_WEIGHT_MODES = ("none", "balanced", "sqrt_inv")
+
+
+class LossConfig(BaseModel):
+    """Loss function configuration for handling 36-class imbalance."""
+
+    type: Literal["ce", "weighted_ce", "focal"] = Field(
+        default="ce",
+        description="Loss function type: 'ce', 'weighted_ce', or 'focal'.",
+    )
+    weight_mode: Literal["none", "balanced", "sqrt_inv"] = Field(
+        default="balanced",
+        description="Class weight formula computed strictly from each fold's train split: 'none', 'balanced' (N/(C*N_c)), or 'sqrt_inv'.",
+    )
+    gamma: float = Field(
+        default=2.0,
+        ge=0.0,
+        description="Focusing parameter gamma for Focal Loss (ignored for CE / WeightedCE).",
+    )
+    label_smoothing: float = Field(
+        default=0.0,
+        ge=0.0,
+        lt=1.0,
+        description="Optional label smoothing factor in [0.0, 1.0).",
+    )
 
 
 class ImageFeaturesConfig(BaseModel):
@@ -153,6 +179,7 @@ class ImageTrainConfig(BaseModel):
     )
 
     model: ModelConfig = Field(default_factory=ModelConfig)
+    loss: LossConfig = Field(default_factory=LossConfig)
     dataset_splitter: SplitterConfig = Field(default_factory=SplitterConfig)
     image_features: ImageFeaturesConfig = Field(default_factory=ImageFeaturesConfig)
 

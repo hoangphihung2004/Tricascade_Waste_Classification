@@ -20,7 +20,7 @@ from utils import (
     HistoryLogger,
     ImageEvaluator,
     InferenceTimer,
-    WasteCELoss,
+    build_loss_criterion,
     profile_model_complexity,
 )
 
@@ -73,7 +73,17 @@ class ImageTrainer:
         os.makedirs(self.ckpt_dir, exist_ok=True)
         self._backup_configs_and_splits(train_config_path)
 
-        self.criterion = WasteCELoss()
+        train_labels = (
+            [int(r["label"]) for r in self.train_loader.dataset.rows]
+            if hasattr(self.train_loader, "dataset") and hasattr(self.train_loader.dataset, "rows")
+            else None
+        )
+        self.criterion = build_loss_criterion(
+            loss_config=config.loss,
+            train_labels=train_labels,
+            num_classes=self.num_classes,
+            device=self.device,
+        )
         self.optimizer = optimizer or optim.AdamW(
             self.model.parameters(),
             lr=config.learning_rate,

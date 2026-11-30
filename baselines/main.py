@@ -166,6 +166,10 @@ def main() -> None:
     logger.info(f"  - Cache Mode:       {config.cache_mode}")
     logger.info(f"  - Epochs / Batch:   {config.epochs} / {config.batch_size}")
     logger.info(f"  - LR / WeightDecay: {config.learning_rate} / {config.weight_decay}")
+    logger.info(
+        f"  - Loss Function:    {config.loss.type} "
+        f"(weight_mode={config.loss.weight_mode}, gamma={config.loss.gamma}, label_smoothing={config.loss.label_smoothing})"
+    )
     logger.info(f"  - Monitor Metric:   {config.monitor} (early_stopping={config.early_stopping}, patience={config.patience})")
     logger.info(f"  - Evaluation Mode:  {config.dataset_splitter.evaluation_mode} (num_folds={config.dataset_splitter.num_folds})")
     logger.info(f"  - Selected Folds:   {run_folds}")

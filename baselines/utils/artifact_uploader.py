@@ -19,6 +19,7 @@ EXCLUDED_ZIP_DIRS = {
     "env",
     "ENV",
     "Tricascade_Waste_Dataset",
+    "Results",
 }
 EXCLUDED_ZIP_SUFFIXES = {".pdf", ".zip", ".tar", ".gz", ".pyc", ".pyo"}
 
@@ -54,9 +55,15 @@ def build_artifact_filename(
         config.model.backbone,
         folds_tag,
         f"monitor-{config.monitor}",
-        f"img{config.image_features.image_size}",
-        timestamp,
     ]
+    if hasattr(config, "loss") and config.loss.type != "ce":
+        parts.append(f"loss-{config.loss.type}")
+    parts.extend(
+        [
+            f"img{config.image_features.image_size}",
+            timestamp,
+        ]
+    )
     stem = "_".join(safe_filename_part(p) for p in parts)
     return f"{stem}{suffix}"
 
