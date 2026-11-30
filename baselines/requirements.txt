@@ -9,3 +9,4 @@ tqdm
 matplotlib
 huggingface_hub
 thop
+einops

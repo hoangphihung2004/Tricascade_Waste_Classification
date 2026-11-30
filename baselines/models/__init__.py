@@ -3,6 +3,7 @@ from .densenet121 import DenseNet121
 from .densenet201 import DenseNet201
 from .efficientnet_b0 import EfficientNetB0
 from .image_model import ImageModel
+from .mamba_vision_t import MambaVisionT
 from .mambaout_femto import MambaOutFemto
 from .mambaout_tiny import MambaOutTiny
 from .mobilenet_v2 import MobileNetV2
@@ -33,6 +34,7 @@ MODEL_REGISTRY = {
     "MobileViTv2_075": MobileViTv2_075,
     "MambaOutFemto": MambaOutFemto,
     "MambaOutTiny": MambaOutTiny,
+    "MambaVisionT": MambaVisionT,
 }
 
 __all__ = [
@@ -54,4 +56,5 @@ __all__ = [
     "MobileViTv2_075",
     "MambaOutFemto",
     "MambaOutTiny",
+    "MambaVisionT",
 ]
