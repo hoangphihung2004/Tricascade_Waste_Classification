@@ -9,7 +9,3 @@ tqdm
 matplotlib
 huggingface_hub
 thop
-transformers
-einops
-mamba-ssm
-mambavision

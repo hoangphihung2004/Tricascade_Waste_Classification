@@ -27,4 +27,4 @@ tail -n +1 -f main.log
 
 ## Available Backbones (`MODEL_REGISTRY`)
 
-`MobileNetV2`, `MobileNetV3Small`, `EfficientNetB0`, `ResNet18`, `ResNet50`, `DenseNet121`, `DenseNet201`, `ConvNeXtTiny`, `SwinTiny`, `ViTBase16`, `MobileViTXXS`, `MobileViTXS`, `MobileViTv2_050`, `MobileViTv2_075`, `MambaOutFemto`, `MambaOutTiny`, `MambaVisionT`.
+`MobileNetV2`, `MobileNetV3Small`, `EfficientNetB0`, `ResNet18`, `ResNet50`, `DenseNet121`, `DenseNet201`, `ConvNeXtTiny`, `SwinTiny`, `ViTBase16`, `MobileViTXXS`, `MobileViTXS`, `MobileViTv2_050`, `MobileViTv2_075`, `MambaOutFemto`, `MambaOutTiny`.
