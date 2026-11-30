@@ -1,5 +1,6 @@
 # Dataset & large raw files
 Tricascade_Waste_Dataset/
+Results/
 *.pdf
 
 # Byte-compiled / optimized / DLL files
