@@ -1,7 +1,7 @@
 {
   "seed": 42,
   "epochs": 100,
-  "batch_size": 64,
+  "batch_size": 32,
   "dataloader_workers": -1,
   "prefetch_factor": null,
   "learning_rate": 1e-4,
