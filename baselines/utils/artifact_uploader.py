@@ -54,9 +54,18 @@ def build_artifact_filename(
         config.model.backbone,
         folds_tag,
         f"monitor-{config.monitor}",
-        f"img{config.image_features.image_size}",
-        timestamp,
     ]
+    if hasattr(config, "loss") and config.loss.type == "ldam":
+        ldam_tag = f"ldam-m{config.loss.max_m:g}-s{config.loss.scale:g}"
+        if config.loss.use_drw:
+            ldam_tag += f"-drw{config.loss.drw_start_epoch}"
+        parts.append(ldam_tag)
+    parts.extend(
+        [
+            f"img{config.image_features.image_size}",
+            timestamp,
+        ]
+    )
     stem = "_".join(safe_filename_part(p) for p in parts)
     return f"{stem}{suffix}"
 

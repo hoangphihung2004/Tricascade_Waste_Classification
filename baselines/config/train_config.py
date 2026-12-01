@@ -10,6 +10,51 @@ logger = logging.getLogger(__name__)
 DEFAULT_IMAGE_CACHE_ROOT = "/marimo/image_cache"
 VALID_CACHE_MODES = ("ram", "disk", "none")
 VALID_MONITOR_MODES = ("loss", "accuracy")
+VALID_LOSS_TYPES = ("ce", "ldam")
+
+
+class LossConfig(BaseModel):
+    """LDAM (Label-Distribution-Aware Margin, Cao et al., NeurIPS 2019) loss configuration."""
+
+    type: Literal["ce", "ldam"] = Field(
+        default="ldam",
+        description="Loss type: 'ce' or 'ldam'.",
+    )
+    use_cosine_head: bool = Field(
+        default=True,
+        description="Replace final linear classifier with NormedLinear (Cosine Classifier) as in Cao et al. (NeurIPS 2019).",
+    )
+    max_m: float = Field(
+        default=0.5,
+        gt=0.0,
+        description="Maximum angular margin m_max assigned to the rarest class (paper default: 0.5).",
+    )
+    scale: float = Field(
+        default=30.0,
+        gt=0.0,
+        description="Cosine logit scaling factor s (paper default: 30.0).",
+    )
+    use_drw: bool = Field(
+        default=False,
+        description="Enable Deferred Re-Weighting (DRW) using Class-Balanced effective number weights.",
+    )
+    drw_start_epoch: int = Field(
+        default=5,
+        ge=1,
+        description="1-based epoch to activate DRW class weights when use_drw=True.",
+    )
+    drw_beta: float = Field(
+        default=0.999,
+        gt=0.0,
+        lt=1.0,
+        description="Effective number beta for DRW weights (1 - beta) / (1 - beta^N_c).",
+    )
+    label_smoothing: float = Field(
+        default=0.0,
+        ge=0.0,
+        lt=1.0,
+        description="Optional label smoothing factor in [0.0, 1.0).",
+    )
 
 
 class ImageFeaturesConfig(BaseModel):
@@ -153,6 +198,7 @@ class ImageTrainConfig(BaseModel):
     )
 
     model: ModelConfig = Field(default_factory=ModelConfig)
+    loss: LossConfig = Field(default_factory=LossConfig)
     dataset_splitter: SplitterConfig = Field(default_factory=SplitterConfig)
     image_features: ImageFeaturesConfig = Field(default_factory=ImageFeaturesConfig)
 

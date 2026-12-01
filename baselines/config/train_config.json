@@ -17,6 +17,16 @@
     "pretrained": true,
     "num_classes": 36
   },
+  "loss": {
+    "type": "ldam",
+    "use_cosine_head": true,
+    "max_m": 0.5,
+    "scale": 30.0,
+    "use_drw": false,
+    "drw_start_epoch": 5,
+    "drw_beta": 0.999,
+    "label_smoothing": 0.0
+  },
   "dataset_splitter": {
     "dataset_path": "/marimo/Tricascade_Waste_Dataset",
     "seed": 42,

@@ -115,12 +115,6 @@ def run_single_fold_training(
     else:
         runtime_cfg_path = train_config_path
 
-    optimizer = optim.AdamW(
-        model.parameters(),
-        lr=config.learning_rate,
-        weight_decay=config.weight_decay,
-    )
-
     trainer = ImageTrainer(
         model=model,
         train_loader=train_loader,
@@ -128,7 +122,7 @@ def run_single_fold_training(
         test_loader=test_loader,
         config=config,
         device=device,
-        optimizer=optimizer,
+        optimizer=None,
         train_config_path=runtime_cfg_path,
         class_names=CLASS_NAMES,
     )
@@ -166,6 +160,11 @@ def main() -> None:
     logger.info(f"  - Cache Mode:       {config.cache_mode}")
     logger.info(f"  - Epochs / Batch:   {config.epochs} / {config.batch_size}")
     logger.info(f"  - LR / WeightDecay: {config.learning_rate} / {config.weight_decay}")
+    logger.info(
+        f"  - Loss Function:    {config.loss.type} "
+        f"(cosine_head={config.loss.use_cosine_head}, max_m={config.loss.max_m}, "
+        f"scale={config.loss.scale}, use_drw={config.loss.use_drw})"
+    )
     logger.info(f"  - Monitor Metric:   {config.monitor} (early_stopping={config.early_stopping}, patience={config.patience})")
     logger.info(f"  - Evaluation Mode:  {config.dataset_splitter.evaluation_mode} (num_folds={config.dataset_splitter.num_folds})")
     logger.info(f"  - Selected Folds:   {run_folds}")
