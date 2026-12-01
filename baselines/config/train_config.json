@@ -23,13 +23,13 @@
     "label_smoothing": 0.0
   },
   "scheduler": {
-    "type": "constant",
+    "type": "cosine",
     "warmup_epochs": 3,
     "min_lr": 1e-6
   },
   "augmentation": {
-    "mixup_alpha": 0.0,
-    "cutmix_alpha": 0.0,
+    "mixup_alpha": 0.2,
+    "cutmix_alpha": 1.0,
     "mix_prob": 0.5
   },
   "dataset_splitter": {
@@ -44,6 +44,6 @@
     "save_results": true
   },
   "image_features": {
-    "image_size": 224
+    "image_size": 384
   }
 }
