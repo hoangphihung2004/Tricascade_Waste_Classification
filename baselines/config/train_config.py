@@ -10,6 +10,68 @@ logger = logging.getLogger(__name__)
 DEFAULT_IMAGE_CACHE_ROOT = "/marimo/image_cache"
 VALID_CACHE_MODES = ("ram", "disk", "none")
 VALID_MONITOR_MODES = ("loss", "accuracy")
+VALID_LOSS_TYPES = ("ce", "logit_adjusted_ce")
+VALID_SCHEDULER_TYPES = ("constant", "cosine")
+
+
+class LossConfig(BaseModel):
+    """Loss configuration supporting Standard CE and Logit-Adjusted CE (Menon et al., ICLR 2021)."""
+
+    type: Literal["ce", "logit_adjusted_ce"] = Field(
+        default="logit_adjusted_ce",
+        description="Loss type: 'ce' or 'logit_adjusted_ce'.",
+    )
+    tau: float = Field(
+        default=0.5,
+        ge=0.0,
+        description="Logit adjustment strength tau (typically 0.5 or 1.0; 0.0 reduces to standard CE).",
+    )
+    label_smoothing: float = Field(
+        default=0.0,
+        ge=0.0,
+        lt=1.0,
+        description="Optional label smoothing factor in [0.0, 1.0).",
+    )
+
+
+class SchedulerConfig(BaseModel):
+    """Learning rate scheduler configuration for progressive ablation."""
+
+    type: Literal["constant", "cosine"] = Field(
+        default="constant",
+        description="LR schedule: 'constant' (fixed LR) or 'cosine' (linear warmup + CosineAnnealingLR).",
+    )
+    warmup_epochs: int = Field(
+        default=3,
+        ge=0,
+        description="Number of linear warmup epochs when type='cosine'.",
+    )
+    min_lr: float = Field(
+        default=1e-6,
+        ge=0.0,
+        description="Minimum learning rate at the end of cosine decay.",
+    )
+
+
+class AugmentationConfig(BaseModel):
+    """Batch-level Mixup / CutMix augmentation switches (disabled when alphas are 0.0)."""
+
+    mixup_alpha: float = Field(
+        default=0.0,
+        ge=0.0,
+        description="Beta distribution alpha for Mixup (0.0 disables Mixup; typical: 0.2 or 0.4).",
+    )
+    cutmix_alpha: float = Field(
+        default=0.0,
+        ge=0.0,
+        description="Beta distribution alpha for CutMix (0.0 disables CutMix; typical: 1.0).",
+    )
+    mix_prob: float = Field(
+        default=0.5,
+        ge=0.0,
+        le=1.0,
+        description="Probability of applying Mixup/CutMix to a training batch when enabled.",
+    )
 
 
 class ImageFeaturesConfig(BaseModel):
@@ -153,6 +215,9 @@ class ImageTrainConfig(BaseModel):
     )
 
     model: ModelConfig = Field(default_factory=ModelConfig)
+    loss: LossConfig = Field(default_factory=LossConfig)
+    scheduler: SchedulerConfig = Field(default_factory=SchedulerConfig)
+    augmentation: AugmentationConfig = Field(default_factory=AugmentationConfig)
     dataset_splitter: SplitterConfig = Field(default_factory=SplitterConfig)
     image_features: ImageFeaturesConfig = Field(default_factory=ImageFeaturesConfig)
 

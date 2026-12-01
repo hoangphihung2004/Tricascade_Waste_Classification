@@ -13,9 +13,24 @@
   "delta": 0.0,
   "cache_mode": "ram",
   "model": {
-    "backbone": "ConvNeXtTiny",
+    "backbone": "MambaOutTiny",
     "pretrained": true,
     "num_classes": 36
+  },
+  "loss": {
+    "type": "logit_adjusted_ce",
+    "tau": 0.5,
+    "label_smoothing": 0.0
+  },
+  "scheduler": {
+    "type": "constant",
+    "warmup_epochs": 3,
+    "min_lr": 1e-6
+  },
+  "augmentation": {
+    "mixup_alpha": 0.0,
+    "cutmix_alpha": 0.0,
+    "mix_prob": 0.5
   },
   "dataset_splitter": {
     "dataset_path": "/marimo/Tricascade_Waste_Dataset",

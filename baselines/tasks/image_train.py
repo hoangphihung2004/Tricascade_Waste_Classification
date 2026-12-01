@@ -20,7 +20,9 @@ from utils import (
     HistoryLogger,
     ImageEvaluator,
     InferenceTimer,
-    WasteCELoss,
+    apply_mixup_cutmix,
+    build_loss_criterion,
+    build_lr_scheduler,
     profile_model_complexity,
 )
 
@@ -73,11 +75,27 @@ class ImageTrainer:
         os.makedirs(self.ckpt_dir, exist_ok=True)
         self._backup_configs_and_splits(train_config_path)
 
-        self.criterion = WasteCELoss()
+        train_labels = (
+            [int(r["label"]) for r in self.train_loader.dataset.rows]
+            if hasattr(self.train_loader, "dataset") and hasattr(self.train_loader.dataset, "rows")
+            else None
+        )
+        self.criterion = build_loss_criterion(
+            loss_config=config.loss,
+            train_labels=train_labels,
+            num_classes=self.num_classes,
+            device=self.device,
+        )
         self.optimizer = optimizer or optim.AdamW(
             self.model.parameters(),
             lr=config.learning_rate,
             weight_decay=config.weight_decay,
+        )
+        self.scheduler = build_lr_scheduler(
+            optimizer=self.optimizer,
+            scheduler_config=config.scheduler,
+            total_epochs=config.epochs,
+            base_lr=config.learning_rate,
         )
 
         self.evaluator = ImageEvaluator(
@@ -148,10 +166,23 @@ class ImageTrainer:
             images = batch["image"].to(self.device, non_blocking=True)
             targets = batch["target"].to(self.device, non_blocking=True).long()
 
+            aug_cfg = self.config.augmentation
+            batch_images, batch_targets, _ = apply_mixup_cutmix(
+                images=images,
+                targets=targets,
+                num_classes=self.num_classes,
+                mixup_alpha=aug_cfg.mixup_alpha,
+                cutmix_alpha=aug_cfg.cutmix_alpha,
+                mix_prob=aug_cfg.mix_prob,
+            )
+
             self.optimizer.zero_grad(set_to_none=True)
-            outputs = self.model(images)
+            outputs = self.model(batch_images)
             logits = outputs["logits"] if isinstance(outputs, dict) else outputs
-            loss = self.criterion(logits, targets)
+            if hasattr(self.criterion, "compute_train_loss"):
+                loss = self.criterion.compute_train_loss(logits, batch_targets)
+            else:
+                loss = self.criterion(logits, batch_targets)
 
             loss.backward()
             self.optimizer.step()
@@ -250,6 +281,9 @@ class ImageTrainer:
                 learning_rate=current_lr,
                 is_best=is_best,
             )
+
+            if self.scheduler is not None:
+                self.scheduler.step()
 
             if self.early_stopping and self.early_stopper is not None:
                 if self.early_stopper.step(score):

@@ -19,6 +19,7 @@ EXCLUDED_ZIP_DIRS = {
     "env",
     "ENV",
     "Tricascade_Waste_Dataset",
+    "Results",
 }
 EXCLUDED_ZIP_SUFFIXES = {".pdf", ".zip", ".tar", ".gz", ".pyc", ".pyo"}
 
@@ -54,9 +55,30 @@ def build_artifact_filename(
         config.model.backbone,
         folds_tag,
         f"monitor-{config.monitor}",
-        f"img{config.image_features.image_size}",
-        timestamp,
     ]
+    if hasattr(config, "loss"):
+        if config.loss.type == "logit_adjusted_ce":
+            parts.append(f"la-t{config.loss.tau:g}")
+        elif config.loss.type != "ce":
+            parts.append(f"loss-{config.loss.type}")
+        if config.loss.label_smoothing > 0.0:
+            parts.append(f"ls{config.loss.label_smoothing:g}")
+    if hasattr(config, "scheduler") and config.scheduler.type != "constant":
+        parts.append(f"cos-w{config.scheduler.warmup_epochs}")
+    if hasattr(config, "augmentation"):
+        aug_tags = []
+        if config.augmentation.mixup_alpha > 0.0:
+            aug_tags.append(f"mix{config.augmentation.mixup_alpha:g}")
+        if config.augmentation.cutmix_alpha > 0.0:
+            aug_tags.append(f"cut{config.augmentation.cutmix_alpha:g}")
+        if aug_tags:
+            parts.append("-".join(aug_tags))
+    parts.extend(
+        [
+            f"img{config.image_features.image_size}",
+            timestamp,
+        ]
+    )
     stem = "_".join(safe_filename_part(p) for p in parts)
     return f"{stem}{suffix}"
 
