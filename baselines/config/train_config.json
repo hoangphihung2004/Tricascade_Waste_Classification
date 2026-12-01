@@ -13,7 +13,7 @@
   "delta": 0.0,
   "cache_mode": "ram",
   "model": {
-    "backbone": "ConvNeXtTiny",
+    "backbone": "MambaOutTiny",
     "pretrained": true,
     "num_classes": 36
   },
