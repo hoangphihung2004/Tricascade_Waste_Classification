@@ -10,21 +10,50 @@ logger = logging.getLogger(__name__)
 DEFAULT_IMAGE_CACHE_ROOT = "/marimo/image_cache"
 VALID_CACHE_MODES = ("ram", "disk", "none")
 VALID_MONITOR_MODES = ("loss", "accuracy")
-VALID_LOSS_TYPES = ("ce", "logit_adjusted_ce")
+VALID_LOSS_TYPES = ("ce", "logit_adjusted_ce", "ldam")
 VALID_SCHEDULER_TYPES = ("constant", "cosine")
 
 
 class LossConfig(BaseModel):
-    """Loss configuration supporting Standard CE and Logit-Adjusted CE (Menon et al., ICLR 2021)."""
+    """Loss configuration supporting Standard CE, Logit-Adjusted CE, and LDAM + Cosine Head."""
 
-    type: Literal["ce", "logit_adjusted_ce"] = Field(
-        default="logit_adjusted_ce",
-        description="Loss type: 'ce' or 'logit_adjusted_ce'.",
+    type: Literal["ce", "logit_adjusted_ce", "ldam"] = Field(
+        default="ldam",
+        description="Loss type: 'ce', 'logit_adjusted_ce', or 'ldam'.",
     )
     tau: float = Field(
-        default=0.5,
+        default=0.0,
         ge=0.0,
-        description="Logit adjustment strength tau (typically 0.5 or 1.0; 0.0 reduces to standard CE).",
+        description="Logit adjustment strength tau (used when type='logit_adjusted_ce').",
+    )
+    use_cosine_head: bool = Field(
+        default=True,
+        description="Replace final linear classifier with NormedLinear (Cosine Classifier) when type='ldam'.",
+    )
+    max_m: float = Field(
+        default=0.5,
+        gt=0.0,
+        description="Maximum angular margin m_max assigned to the rarest class for LDAM.",
+    )
+    scale: float = Field(
+        default=16.0,
+        gt=0.0,
+        description="Cosine logit scaling factor s for LDAM (16.0 tuned for 36-class pretrained backbones).",
+    )
+    use_drw: bool = Field(
+        default=False,
+        description="Enable Deferred Re-Weighting (DRW) for LDAM.",
+    )
+    drw_start_epoch: int = Field(
+        default=5,
+        ge=1,
+        description="1-based epoch to activate DRW class weights when use_drw=True.",
+    )
+    drw_beta: float = Field(
+        default=0.999,
+        gt=0.0,
+        lt=1.0,
+        description="Effective number beta for DRW weights.",
     )
     label_smoothing: float = Field(
         default=0.0,

@@ -7,7 +7,7 @@
   "learning_rate": 1e-4,
   "weight_decay": 1e-4,
   "ckpt_dir": "checkpoint/",
-  "monitor": "loss",
+  "monitor": "accuracy",
   "early_stopping": true,
   "patience": 15,
   "delta": 0.0,
@@ -18,8 +18,14 @@
     "num_classes": 36
   },
   "loss": {
-    "type": "logit_adjusted_ce",
-    "tau": 0.5,
+    "type": "ldam",
+    "tau": 0.0,
+    "use_cosine_head": true,
+    "max_m": 0.5,
+    "scale": 16.0,
+    "use_drw": false,
+    "drw_start_epoch": 5,
+    "drw_beta": 0.999,
     "label_smoothing": 0.0
   },
   "scheduler": {

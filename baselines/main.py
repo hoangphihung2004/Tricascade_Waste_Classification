@@ -115,12 +115,6 @@ def run_single_fold_training(
     else:
         runtime_cfg_path = train_config_path
 
-    optimizer = optim.AdamW(
-        model.parameters(),
-        lr=config.learning_rate,
-        weight_decay=config.weight_decay,
-    )
-
     trainer = ImageTrainer(
         model=model,
         train_loader=train_loader,
@@ -128,7 +122,7 @@ def run_single_fold_training(
         test_loader=test_loader,
         config=config,
         device=device,
-        optimizer=optimizer,
+        optimizer=None,
         train_config_path=runtime_cfg_path,
         class_names=CLASS_NAMES,
     )
@@ -168,7 +162,8 @@ def main() -> None:
     logger.info(f"  - LR / WeightDecay: {config.learning_rate} / {config.weight_decay}")
     logger.info(
         f"  - Loss Function:    {config.loss.type} "
-        f"(tau={config.loss.tau}, label_smoothing={config.loss.label_smoothing})"
+        f"(cosine_head={config.loss.use_cosine_head}, max_m={config.loss.max_m}, "
+        f"scale={config.loss.scale}, tau={config.loss.tau}, label_smoothing={config.loss.label_smoothing})"
     )
     logger.info(
         f"  - LR Scheduler:     {config.scheduler.type} "

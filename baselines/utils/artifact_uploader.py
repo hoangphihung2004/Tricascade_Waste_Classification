@@ -57,7 +57,12 @@ def build_artifact_filename(
         f"monitor-{config.monitor}",
     ]
     if hasattr(config, "loss"):
-        if config.loss.type == "logit_adjusted_ce":
+        if config.loss.type == "ldam":
+            ldam_tag = f"ldam-m{config.loss.max_m:g}-s{config.loss.scale:g}"
+            if config.loss.use_drw:
+                ldam_tag += f"-drw{config.loss.drw_start_epoch}"
+            parts.append(ldam_tag)
+        elif config.loss.type == "logit_adjusted_ce":
             parts.append(f"la-t{config.loss.tau:g}")
         elif config.loss.type != "ce":
             parts.append(f"loss-{config.loss.type}")
