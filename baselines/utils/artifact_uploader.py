@@ -57,7 +57,12 @@ def build_artifact_filename(
         f"monitor-{config.monitor}",
     ]
     if hasattr(config, "loss"):
-        if config.loss.type == "logit_adjusted_ce":
+        if config.loss.type == "class_balanced":
+            cb_tag = f"cb-{config.loss.cb_variant}-b{config.loss.cb_beta:g}"
+            if config.loss.cb_variant == "focal":
+                cb_tag += f"-g{config.loss.cb_gamma:g}"
+            parts.append(cb_tag)
+        elif config.loss.type == "logit_adjusted_ce":
             parts.append(f"la-t{config.loss.tau:g}")
         elif config.loss.type != "ce":
             parts.append(f"loss-{config.loss.type}")

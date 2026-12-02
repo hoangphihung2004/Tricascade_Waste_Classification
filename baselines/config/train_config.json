@@ -18,8 +18,11 @@
     "num_classes": 36
   },
   "loss": {
-    "type": "logit_adjusted_ce",
-    "tau": 0.5,
+    "type": "class_balanced",
+    "tau": 0.0,
+    "cb_variant": "softmax",
+    "cb_beta": 0.99,
+    "cb_gamma": 2.0,
     "label_smoothing": 0.0
   },
   "scheduler": {

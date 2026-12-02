@@ -167,10 +167,9 @@ class ImageTrainer:
             targets = batch["target"].to(self.device, non_blocking=True).long()
 
             aug_cfg = self.config.augmentation
-            batch_images, batch_targets, _ = apply_mixup_cutmix(
+            batch_images, targets_a, targets_b, lam, _ = apply_mixup_cutmix(
                 images=images,
                 targets=targets,
-                num_classes=self.num_classes,
                 mixup_alpha=aug_cfg.mixup_alpha,
                 cutmix_alpha=aug_cfg.cutmix_alpha,
                 mix_prob=aug_cfg.mix_prob,
@@ -180,9 +179,14 @@ class ImageTrainer:
             outputs = self.model(batch_images)
             logits = outputs["logits"] if isinstance(outputs, dict) else outputs
             if hasattr(self.criterion, "compute_train_loss"):
-                loss = self.criterion.compute_train_loss(logits, batch_targets)
+                loss = self.criterion.compute_train_loss(
+                    logits,
+                    targets_a,
+                    targets_b=targets_b,
+                    lam=lam,
+                )
             else:
-                loss = self.criterion(logits, batch_targets)
+                loss = self.criterion(logits, targets_a)
 
             loss.backward()
             self.optimizer.step()

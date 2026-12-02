@@ -10,21 +10,37 @@ logger = logging.getLogger(__name__)
 DEFAULT_IMAGE_CACHE_ROOT = "/marimo/image_cache"
 VALID_CACHE_MODES = ("ram", "disk", "none")
 VALID_MONITOR_MODES = ("loss", "accuracy")
-VALID_LOSS_TYPES = ("ce", "logit_adjusted_ce")
+VALID_LOSS_TYPES = ("ce", "logit_adjusted_ce", "class_balanced")
 VALID_SCHEDULER_TYPES = ("constant", "cosine")
+VALID_CB_VARIANTS = ("softmax", "focal")
 
 
 class LossConfig(BaseModel):
-    """Loss configuration supporting Standard CE and Logit-Adjusted CE (Menon et al., ICLR 2021)."""
+    """Loss configuration supporting Standard CE, Logit-Adjusted CE, and Class-Balanced Loss (Cui et al., CVPR 2019)."""
 
-    type: Literal["ce", "logit_adjusted_ce"] = Field(
-        default="logit_adjusted_ce",
-        description="Loss type: 'ce' or 'logit_adjusted_ce'.",
+    type: Literal["ce", "logit_adjusted_ce", "class_balanced"] = Field(
+        default="class_balanced",
+        description="Loss type: 'ce', 'logit_adjusted_ce', or 'class_balanced'.",
     )
     tau: float = Field(
-        default=0.5,
+        default=0.0,
         ge=0.0,
-        description="Logit adjustment strength tau (typically 0.5 or 1.0; 0.0 reduces to standard CE).",
+        description="Logit adjustment strength tau (used when type='logit_adjusted_ce').",
+    )
+    cb_variant: Literal["softmax", "focal"] = Field(
+        default="softmax",
+        description="Class-Balanced Loss variant: 'softmax' (CB-CE) or 'focal' (CB-Focal).",
+    )
+    cb_beta: float = Field(
+        default=0.99,
+        gt=0.0,
+        lt=1.0,
+        description="Effective number hyperparameter beta in (0, 1) (canonical paper values: 0.99, 0.999, 0.9999).",
+    )
+    cb_gamma: float = Field(
+        default=2.0,
+        ge=0.0,
+        description="Focusing parameter gamma when cb_variant='focal'.",
     )
     label_smoothing: float = Field(
         default=0.0,

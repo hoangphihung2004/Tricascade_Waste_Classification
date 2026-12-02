@@ -22,10 +22,12 @@ try:
     from .inference_timer import InferenceTimer, profile_model_complexity
     from .losses import (
         WasteCELoss,
+        WasteClassBalancedLoss,
         WasteLogitAdjustedCELoss,
         apply_mixup_cutmix,
         build_loss_criterion,
         build_lr_scheduler,
+        compute_cb_weights,
         compute_log_prior,
     )
 
@@ -36,7 +38,9 @@ try:
             "profile_model_complexity",
             "WasteCELoss",
             "WasteLogitAdjustedCELoss",
+            "WasteClassBalancedLoss",
             "compute_log_prior",
+            "compute_cb_weights",
             "build_loss_criterion",
             "build_lr_scheduler",
             "apply_mixup_cutmix",

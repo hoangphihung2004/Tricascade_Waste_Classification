@@ -168,7 +168,8 @@ def main() -> None:
     logger.info(f"  - LR / WeightDecay: {config.learning_rate} / {config.weight_decay}")
     logger.info(
         f"  - Loss Function:    {config.loss.type} "
-        f"(tau={config.loss.tau}, label_smoothing={config.loss.label_smoothing})"
+        f"(cb_variant={config.loss.cb_variant}, cb_beta={config.loss.cb_beta}, "
+        f"cb_gamma={config.loss.cb_gamma}, tau={config.loss.tau}, label_smoothing={config.loss.label_smoothing})"
     )
     logger.info(
         f"  - LR Scheduler:     {config.scheduler.type} "
