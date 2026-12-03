@@ -1,0 +1,10 @@
+{
+  "enabled": true,
+  "source_dir": "/marimo/Tricascade_Waste_Classification",
+  "zip_path": "/marimo/Tricascade_Waste_Classification.zip",
+  "repo_id": "hoangphihung442004/Results_Tricascade_Waste",
+  "repo_type": "dataset",
+  "revision": "kd_base",
+  "path_in_repo": "Tricascade_Waste_Classification.zip",
+  "create_repo": true
+}

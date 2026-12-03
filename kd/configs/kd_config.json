@@ -1,0 +1,80 @@
+{
+  "seed": 42,
+  "epochs": 100,
+  "batch_size": 32,
+  "dataloader_workers": -1,
+  "prefetch_factor": null,
+  "learning_rate": 1e-4,
+  "weight_decay": 1e-4,
+  "ckpt_dir": "checkpoint/",
+  "monitor": "accuracy",
+  "early_stopping": true,
+  "patience": 15,
+  "delta": 0.0,
+  "cache_mode": "ram",
+  "image_cache_dir": "/marimo/.cache/tricascade_kd_images",
+  "student": {
+    "backbone": "MobileViTXXS",
+    "pretrained": true,
+    "num_classes": 36,
+    "image_size": 124
+  },
+  "teacher": {
+    "backbone": "MambaOutTiny",
+    "num_classes": 36,
+    "image_size": 384,
+    "cosine_scale": 16.0,
+    "hf_repo_id": "hoangphihung442004/Results_Tricascade_Waste",
+    "hf_repo_type": "dataset",
+    "hf_revision": "teacher_ldam",
+    "local_weights_dir": "teacher_weights/mambaout_tiny_384",
+    "auto_download": true,
+    "cleanup_downloaded_zips": true,
+    "verify_teacher_on_val": true,
+    "verify_val_tol": 0.002
+  },
+  "loss": {
+    "type": "ldam",
+    "use_cosine_head": true,
+    "max_m": 0.5,
+    "scale": 16.0,
+    "use_drw": false,
+    "drw_start_epoch": 5,
+    "drw_beta": 0.999,
+    "label_smoothing": 0.0
+  },
+  "scheduler": {
+    "type": "cosine",
+    "warmup_epochs": 3,
+    "min_lr": 1e-6
+  },
+  "augmentation": {
+    "mixup_alpha": 0.2,
+    "cutmix_alpha": 1.0,
+    "mix_prob": 0.5
+  },
+  "kd": {
+    "method": "none",
+    "kd_weight": 1.0,
+    "kd_warmup_epochs": 3,
+    "temperature": 4.0,
+    "dkd_alpha": 1.0,
+    "dkd_beta": 2.0,
+    "rkd_w_dist": 25.0,
+    "rkd_w_angle": 50.0,
+    "feature_stages": ["s2", "s3", "s4"],
+    "fitnet_pooled_loss": "cosine",
+    "reviewkd_mid_channels": 256
+  },
+  "dataset_splitter": {
+    "dataset_path": "/marimo/Tricascade_Waste_Dataset",
+    "seed": 42,
+    "evaluation_mode": "cross_validation",
+    "split_strategy": "stratified",
+    "num_folds": 10,
+    "val_ratio_of_dev": 0.1111111111111111,
+    "selected_folds": null,
+    "use_existing_splits": true,
+    "save_results": true
+  }
+}

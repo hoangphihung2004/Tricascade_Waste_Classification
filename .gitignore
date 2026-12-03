@@ -8,8 +8,11 @@ __pycache__/
 *$py.class
 
 # Checkpoints, artifacts, and experiment outputs
+Results/
 checkpoint/
 **/checkpoint/
+teacher_weights/
+**/teacher_weights/
 *.pt
 *.pth
 *.onnx
