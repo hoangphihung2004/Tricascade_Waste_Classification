@@ -156,7 +156,7 @@ class PKT(BaseDistiller):
         s_cond = s_sim / (s_sim.sum(dim=1, keepdim=True) + self.eps)
         t_cond = t_sim / (t_sim.sum(dim=1, keepdim=True) + self.eps)
 
-        raw_loss = (t_cond * torch.log((t_cond + self.eps) / (s_cond + self.eps))).sum(dim=1).mean()
+        raw_loss = torch.mean(t_cond * torch.log((t_cond + self.eps) / (s_cond + self.eps)))
         weight = self.kd_weight * self.warmup_factor(epoch)
         weighted = weight * raw_loss
         return weighted, {
