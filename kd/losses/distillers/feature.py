@@ -141,12 +141,12 @@ class AttentionTransfer(BaseDistiller):
     ) -> Tuple[torch.Tensor, Dict[str, float]]:
         total = s_out["logits"].new_zeros(())
         for stage in self.feature_stages:
-            a_s = self._attention_map(s_out["stages"][stage])
-            a_t = self._attention_map(t_out["stages"][stage].detach())
-            if a_t.shape[-2:] != a_s.shape[-2:]:
-                a_t = F.adaptive_avg_pool2d(a_t, output_size=a_s.shape[-2:])
-            a_s_flat = F.normalize(a_s.flatten(1), p=2, dim=1)
-            a_t_flat = F.normalize(a_t.flatten(1), p=2, dim=1)
+            f_s = s_out["stages"][stage]
+            f_t = t_out["stages"][stage].detach()
+            if f_t.shape[-2:] != f_s.shape[-2:]:
+                f_t = F.adaptive_avg_pool2d(f_t, output_size=f_s.shape[-2:])
+            a_s_flat = F.normalize(self._attention_map(f_s).flatten(1), p=2, dim=1)
+            a_t_flat = F.normalize(self._attention_map(f_t).flatten(1), p=2, dim=1)
             total = total + (a_s_flat - a_t_flat).pow(2).mean()
 
         weight = self.kd_weight * self.warmup_factor(epoch)
