@@ -14,6 +14,7 @@ class StudentConfig(BaseModel):
     pretrained: bool = True
     num_classes: int = 36
     image_size: int = 124
+    stem_stride: Literal[1, 2] = 1
 
 
 class TeacherConfig(BaseModel):
@@ -29,6 +30,7 @@ class TeacherConfig(BaseModel):
     cleanup_downloaded_zips: bool = True
     verify_teacher_on_val: bool = True
     verify_val_tol: float = 0.002  # 0.20% tolerance vs recorded summary.csv
+    use_bf16: bool = True
 
 
 class LossConfig(BaseModel):
@@ -69,9 +71,10 @@ class KDMethodConfig(BaseModel):
     rkd_w_dist: float = 25.0
     rkd_w_angle: float = 50.0
     # Feature KD params (kd_feature)
-    feature_stages: List[str] = Field(default_factory=lambda: ["s2", "s3", "s4"])
+    feature_stages: List[str] = Field(default_factory=lambda: ["s4"])
     fitnet_pooled_loss: Literal["cosine", "mse"] = "cosine"
     reviewkd_mid_channels: int = 256
+    feat_weight: float = 2.0
 
     @field_validator("feature_stages")
     @classmethod
@@ -114,6 +117,8 @@ class KDConfig(BaseModel):
     delta: float = 0.0
     cache_mode: Literal["ram", "disk", "none"] = "ram"
     image_cache_dir: str = "/marimo/.cache/tricascade_kd_images"
+    ema_enabled: bool = True
+    ema_decay: float = 0.998
 
     student: StudentConfig = Field(default_factory=StudentConfig)
     teacher: TeacherConfig = Field(default_factory=TeacherConfig)

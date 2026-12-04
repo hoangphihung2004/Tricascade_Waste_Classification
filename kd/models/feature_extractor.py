@@ -130,6 +130,12 @@ def build_student_extractor(student_cfg: StudentConfig, loss_cfg: LossConfig) ->
         pretrained=student_cfg.pretrained,
         num_classes=student_cfg.num_classes,
     )
+    if student_cfg.stem_stride == 1:
+        raw_model.stem.conv.stride = (1, 1)
+        logger.info(
+            "Student MobileViTXXS: set stem.conv.stride=(1, 1) "
+            "(Stride-16 spatial preservation: s4=8x8 on 124x124, 0.96M params)."
+        )
     if loss_cfg.use_cosine_head:
         replaced, desc = replace_classifier_with_cosine_head(
             raw_model,

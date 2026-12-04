@@ -1,3 +1,4 @@
+import copy
 import csv
 import logging
 import time
@@ -87,6 +88,33 @@ class OfflineKDTrainer:
         )
         self._step_scheduler_per_batch = cfg.scheduler.type == "onecycle"
 
+        self.ema_student: Optional[KDModelExtractor] = None
+        self._ema_step = 0
+        if cfg.ema_enabled:
+            ema_raw = copy.deepcopy(self.student.model).to(device)
+            ema_raw.eval()
+            for p in ema_raw.parameters():
+                p.requires_grad_(False)
+            self.ema_student = KDModelExtractor(
+                ema_raw,
+                backbone_type=self.student.backbone_type,
+                num_classes=self.student.num_classes,
+            ).to(device)
+            logger.info(f"Model EMA enabled (decay={cfg.ema_decay}, zero inference overhead).")
+
+    @torch.no_grad()
+    def _update_ema(self) -> None:
+        if self.ema_student is None:
+            return
+        self._ema_step += 1
+        d_eff = min(self.cfg.ema_decay, (1.0 + self._ema_step) / (10.0 + self._ema_step))
+        msd = self.student.model.state_dict()
+        for k, v in self.ema_student.model.state_dict().items():
+            if v.dtype.is_floating_point:
+                v.mul_(d_eff).add_(msd[k], alpha=1.0 - d_eff)
+            else:
+                v.copy_(msd[k])
+
     def _compute_task_loss(
         self,
         logits: torch.Tensor,
@@ -107,17 +135,26 @@ class OfflineKDTrainer:
             return lam * self.task_criterion(logits, targets_a) + (1.0 - lam) * self.task_criterion(logits, targets_b)
         return self.task_criterion(logits, targets_a)
 
-    def _save_student_checkpoint(self, save_path: Path, epoch: int, best_metric: float) -> None:
+    def _save_student_checkpoint(
+        self,
+        save_path: Path,
+        epoch: int,
+        best_metric: float,
+        model_to_save: nn.Module,
+        source: str = "raw",
+    ) -> None:
         """Save Student-only state_dict (zero Teacher weights, zero KD projector weights)."""
         torch.save(
             {
                 "epoch": int(epoch),
-                "model_state_dict": self.student.model.state_dict(),
+                "model_state_dict": model_to_save.state_dict(),
                 "best_metric": float(best_metric),
+                "best_source": source,
                 "monitor": self.cfg.monitor,
                 "class_names": CLASS_NAMES,
                 "student_backbone": self.cfg.student.backbone,
                 "student_image_size": self.cfg.student.image_size,
+                "student_stem_stride": self.cfg.student.stem_stride,
                 "kd_method": self.cfg.kd.method,
             },
             save_path,
@@ -155,6 +192,8 @@ class OfflineKDTrainer:
             "val_precision",
             "val_recall",
             "val_f1",
+            "ema_val_acc",
+            "ema_val_f1",
             "epoch_sec",
         ]
 
@@ -201,8 +240,17 @@ class OfflineKDTrainer:
 
                     s_out = self.student(images_s)
                     if self.teacher is not None:
-                        with torch.no_grad():
-                            t_out = self.teacher(images_t)
+                        if self.cfg.teacher.use_bf16 and self.device.type == "cuda":
+                            with torch.no_grad(), torch.amp.autocast("cuda", dtype=torch.bfloat16):
+                                t_raw = self.teacher(images_t)
+                            t_out = {
+                                "logits": t_raw["logits"].float(),
+                                "pre_logits": t_raw["pre_logits"].float(),
+                                "stages": {k: v.float() for k, v in t_raw["stages"].items()},
+                            }
+                        else:
+                            with torch.no_grad():
+                                t_out = self.teacher(images_t)
                     else:
                         t_out = s_out
 
@@ -231,6 +279,7 @@ class OfflineKDTrainer:
                     self.optimizer.step()
                     if self.scheduler is not None and self._step_scheduler_per_batch:
                         self.scheduler.step()
+                    self._update_ema()
 
                     bs = targets.size(0)
                     sum_total += float(loss_total.item()) * bs
@@ -247,6 +296,16 @@ class OfflineKDTrainer:
                     dataloader=self.val_loader,
                     criterion=self.task_criterion,
                     device=self.device,
+                )
+                ema_metrics = (
+                    evaluate_student(
+                        student_extractor=self.ema_student,
+                        dataloader=self.val_loader,
+                        criterion=self.task_criterion,
+                        device=self.device,
+                    )
+                    if self.ema_student is not None
+                    else None
                 )
                 elapsed = time.time() - t0
 
@@ -266,27 +325,60 @@ class OfflineKDTrainer:
                         "val_precision": f"{val_metrics['precision_macro']:.6f}",
                         "val_recall": f"{val_metrics['recall_macro']:.6f}",
                         "val_f1": f"{val_metrics['f1_macro']:.6f}",
+                        "ema_val_acc": f"{ema_metrics['accuracy']:.6f}" if ema_metrics is not None else "",
+                        "ema_val_f1": f"{ema_metrics['f1_macro']:.6f}" if ema_metrics is not None else "",
                         "epoch_sec": f"{elapsed:.2f}",
                     }
                 )
                 hf.flush()
 
-                monitored = val_metrics["accuracy"] if self.cfg.monitor == "accuracy" else val_metrics["loss"]
-                if self._is_better(monitored, best_metric):
-                    best_metric = monitored
+                improved = False
+                mark = ""
+                monitored_raw = val_metrics["accuracy"] if self.cfg.monitor == "accuracy" else val_metrics["loss"]
+                if self._is_better(monitored_raw, best_metric):
+                    best_metric = monitored_raw
                     best_epoch = epoch + 1
                     best_val_metrics = dict(val_metrics)
-                    no_improve_epochs = 0
-                    self._save_student_checkpoint(best_ckpt_path, epoch=best_epoch, best_metric=best_metric)
+                    self._save_student_checkpoint(
+                        best_ckpt_path,
+                        epoch=best_epoch,
+                        best_metric=best_metric,
+                        model_to_save=self.student.model,
+                        source="raw",
+                    )
+                    improved = True
                     mark = " *"
+
+                if ema_metrics is not None and self.ema_student is not None:
+                    monitored_ema = ema_metrics["accuracy"] if self.cfg.monitor == "accuracy" else ema_metrics["loss"]
+                    if self._is_better(monitored_ema, best_metric):
+                        best_metric = monitored_ema
+                        best_epoch = epoch + 1
+                        best_val_metrics = dict(ema_metrics)
+                        self._save_student_checkpoint(
+                            best_ckpt_path,
+                            epoch=best_epoch,
+                            best_metric=best_metric,
+                            model_to_save=self.ema_student.model,
+                            source="ema",
+                        )
+                        improved = True
+                        mark = " *EMA"
+
+                if improved:
+                    no_improve_epochs = 0
                 else:
                     no_improve_epochs += 1
-                    mark = ""
 
+                ema_str = (
+                    f" | EMA={ema_metrics['accuracy'] * 100:.2f}%/{ema_metrics['f1_macro'] * 100:.2f}%"
+                    if ema_metrics is not None
+                    else ""
+                )
                 logger.info(
                     f"Fold {self.fold_index:02d} | Ep {epoch + 1:03d}/{self.cfg.epochs:03d} | "
                     f"LR={current_lr:.2e} | Loss={train_loss:.4f} (task={train_task:.4f}, kd={train_kd:.4f}) | "
-                    f"Val Acc={val_metrics['accuracy'] * 100:.2f}% | Val F1={val_metrics['f1_macro'] * 100:.2f}% | "
+                    f"Val={val_metrics['accuracy'] * 100:.2f}%/{val_metrics['f1_macro'] * 100:.2f}%{ema_str} | "
                     f"{elapsed:.1f}s{mark}"
                 )
 

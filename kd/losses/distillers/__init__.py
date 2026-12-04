@@ -2,6 +2,7 @@ from typing import Dict
 
 from configs.schema import KDMethodConfig
 from losses.distillers.base import BaseDistiller, NullDistiller
+from losses.distillers.proposal import LSDistiller, LSFeatDistiller
 
 
 def build_distiller(
@@ -14,11 +15,30 @@ def build_distiller(
     method = kd_cfg.method.lower().strip()
     if method == "none":
         return NullDistiller()
+    if method == "ls_dkd":
+        return LSDistiller(
+            temperature=kd_cfg.temperature,
+            alpha=kd_cfg.dkd_alpha,
+            beta=kd_cfg.dkd_beta,
+            kd_weight=kd_cfg.kd_weight,
+            kd_warmup_epochs=kd_cfg.kd_warmup_epochs,
+        )
+    if method == "ls_dkd_feat":
+        return LSFeatDistiller(
+            student_stage_channels=student_stage_channels,
+            teacher_stage_channels=teacher_stage_channels,
+            feature_stages=kd_cfg.feature_stages,
+            temperature=kd_cfg.temperature,
+            alpha=kd_cfg.dkd_alpha,
+            beta=kd_cfg.dkd_beta,
+            feat_weight=kd_cfg.feat_weight,
+            kd_weight=kd_cfg.kd_weight,
+            kd_warmup_epochs=kd_cfg.kd_warmup_epochs,
+        )
     raise ValueError(
-        f"KD method '{method}' is not available on branch 'kd_base'. "
-        f"Switch to 'kd_logit' (kd, dkd), 'kd_relational' (rkd, sp, pkt), "
-        f"or 'kd_feature' (fitnet_pooled, fitnet, at, reviewkd)."
+        f"KD method '{method}' is not supported on branch 'kd_proposal'. "
+        f"Supported methods: 'ls_dkd', 'ls_dkd_feat', 'none'."
     )
 
 
-__all__ = ["BaseDistiller", "NullDistiller", "build_distiller"]
+__all__ = ["BaseDistiller", "NullDistiller", "LSDistiller", "LSFeatDistiller", "build_distiller"]

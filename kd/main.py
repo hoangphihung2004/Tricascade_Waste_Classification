@@ -64,8 +64,9 @@ def main() -> None:
     logger.info("============================================================")
     logger.info(f"Offline Cross-Resolution KD | Method: {cfg.kd.method.upper()}")
     logger.info(f"  Teacher: {cfg.teacher.backbone} ({cfg.teacher.image_size}x{cfg.teacher.image_size})")
-    logger.info(f"  Student: {cfg.student.backbone} ({cfg.student.image_size}x{cfg.student.image_size})")
-    logger.info(f"  Base Loss: {cfg.loss.type} (cosine_head={cfg.loss.use_cosine_head}, scale={cfg.loss.scale})")
+    logger.info(f"  Student: {cfg.student.backbone} ({cfg.student.image_size}x{cfg.student.image_size}, stem_stride={cfg.student.stem_stride})")
+    logger.info(f"  Base Loss: {cfg.loss.type} (cosine_head={cfg.loss.use_cosine_head}, scale={cfg.loss.scale}, drw={cfg.loss.use_drw})")
+    logger.info(f"  Model EMA: enabled={cfg.ema_enabled} (decay={cfg.ema_decay}) | Mixup prob={cfg.augmentation.mix_prob}")
     logger.info(f"  Folds: {folds_to_run} | Device: {device}")
     logger.info("============================================================")
 
