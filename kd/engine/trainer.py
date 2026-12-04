@@ -164,6 +164,25 @@ class OfflineKDTrainer:
         no_improve_epochs = 0
         logged_shapes = False
 
+        # Warm-start Epoch 0 baseline check: initialize best_metric & image_best.pt so KD fine-tuning
+        # never degrades below the loaded standalone checkpoint.
+        if getattr(self.cfg.student, "warm_start", False):
+            init_val = evaluate_student(
+                student_extractor=self.student,
+                dataloader=self.val_loader,
+                criterion=self.task_criterion,
+                device=self.device,
+            )
+            best_metric = init_val["accuracy"] if self.cfg.monitor == "accuracy" else init_val["loss"]
+            best_val_metrics = dict(init_val)
+            best_epoch = 0
+            self._save_student_checkpoint(best_ckpt_path, epoch=0, best_metric=best_metric)
+            logger.info(
+                f"[Student Warm-Start Epoch 0 fold_{self.fold_index:02d}] "
+                f"Val Acc={init_val['accuracy'] * 100:.2f}% | Val F1={init_val['f1_macro'] * 100:.2f}% "
+                f"(saved as initial best checkpoint)"
+            )
+
         with history_path.open("w", newline="", encoding="utf-8") as hf:
             writer = csv.DictWriter(hf, fieldnames=history_fields)
             writer.writeheader()

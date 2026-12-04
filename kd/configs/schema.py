@@ -14,6 +14,16 @@ class StudentConfig(BaseModel):
     pretrained: bool = True
     num_classes: int = 36
     image_size: int = 124
+    warm_start: bool = True
+    warm_start_hf_repo_id: str = "hoangphihung442004/Results_Tricascade_Waste"
+    warm_start_hf_repo_type: str = "dataset"
+    warm_start_hf_revision: str = "teacher_ldam"
+    warm_start_hf_filename: str = (
+        "MobileViTXXS_cv10_all_monitor-accuracy_ldam-m0.5-s16_cos-w3_mix0.2-cut1_img124_20261203_165652.zip"
+    )
+    warm_start_local_dir: str = "student_weights/mobilevit_xxs_124"
+    warm_start_auto_download: bool = True
+    warm_start_cleanup_zip: bool = True
 
 
 class TeacherConfig(BaseModel):
