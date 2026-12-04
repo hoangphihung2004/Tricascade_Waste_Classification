@@ -57,7 +57,7 @@
     "mix_prob": 0.5
   },
   "kd": {
-    "method": "reviewkd",
+    "method": "fitnet",
     "kd_weight": 1.0,
     "kd_warmup_epochs": 3,
     "temperature": 4.0,
@@ -65,7 +65,7 @@
     "dkd_beta": 2.0,
     "rkd_w_dist": 25.0,
     "rkd_w_angle": 50.0,
-    "feature_stages": ["s2", "s3", "s4"],
+    "feature_stages": ["s4"],
     "fitnet_pooled_loss": "cosine",
     "reviewkd_mid_channels": 256
   },
