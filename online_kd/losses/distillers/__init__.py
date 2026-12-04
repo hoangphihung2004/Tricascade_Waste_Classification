@@ -2,6 +2,12 @@ from typing import Dict
 
 from configs.schema import OnlineKDMethodConfig
 from losses.distillers.base import BaseOnlineDistiller, NullOnlineDistiller
+from losses.distillers.feature import (
+    OnlineAttentionTransfer,
+    OnlineFitNet2D,
+    OnlineFitNetPooled,
+    OnlineReviewKD,
+)
 
 
 def build_online_distiller(
@@ -14,11 +20,51 @@ def build_online_distiller(
     method = kd_cfg.method.lower().strip()
     if method == "none":
         return NullOnlineDistiller()
+    if method == "fitnet_pooled":
+        return OnlineFitNetPooled(
+            student_dim=student_pre_logits_dim,
+            teacher_dim=teacher_pre_logits_dim,
+            loss_mode=kd_cfg.fitnet_pooled_loss,
+            student_kd_weight=kd_cfg.student_kd_weight,
+            kd_warmup_epochs=kd_cfg.kd_warmup_epochs,
+        )
+    if method == "fitnet":
+        return OnlineFitNet2D(
+            feature_stages=kd_cfg.feature_stages,
+            student_stage_channels=student_stage_channels,
+            teacher_stage_channels=teacher_stage_channels,
+            student_kd_weight=kd_cfg.student_kd_weight,
+            kd_warmup_epochs=kd_cfg.kd_warmup_epochs,
+        )
+    if method == "at":
+        return OnlineAttentionTransfer(
+            feature_stages=kd_cfg.feature_stages,
+            mutual=kd_cfg.mutual,
+            student_kd_weight=kd_cfg.student_kd_weight,
+            teacher_kd_weight=kd_cfg.teacher_kd_weight,
+            kd_warmup_epochs=kd_cfg.kd_warmup_epochs,
+        )
+    if method == "reviewkd":
+        return OnlineReviewKD(
+            feature_stages=kd_cfg.feature_stages,
+            student_stage_channels=student_stage_channels,
+            teacher_stage_channels=teacher_stage_channels,
+            mid_channels=kd_cfg.reviewkd_mid_channels,
+            student_kd_weight=kd_cfg.student_kd_weight,
+            kd_warmup_epochs=kd_cfg.kd_warmup_epochs,
+        )
     raise ValueError(
-        f"Online KD method '{method}' is not available on branch 'online_kd_base'. "
-        f"Switch to 'online_kd_logit' (kd, dkd), 'online_kd_relational' (rkd, sp, pkt), "
-        f"or 'online_kd_feature' (fitnet_pooled, fitnet, at, reviewkd)."
+        f"Unknown Online KD method '{method}' on branch 'online_kd_feature'. "
+        f"Supported: ['none', 'fitnet_pooled', 'fitnet', 'at', 'reviewkd']."
     )
 
 
-__all__ = ["BaseOnlineDistiller", "NullOnlineDistiller", "build_online_distiller"]
+__all__ = [
+    "BaseOnlineDistiller",
+    "NullOnlineDistiller",
+    "OnlineAttentionTransfer",
+    "OnlineFitNet2D",
+    "OnlineFitNetPooled",
+    "OnlineReviewKD",
+    "build_online_distiller",
+]
