@@ -1,10 +1,10 @@
 {
   "seed": 42,
-  "epochs": 100,
+  "epochs": 50,
   "batch_size": 32,
   "dataloader_workers": -1,
   "prefetch_factor": null,
-  "learning_rate": 1e-3,
+  "learning_rate": 1e-4,
   "weight_decay": 1e-4,
   "ckpt_dir": "checkpoint/",
   "monitor": "accuracy",
@@ -17,7 +17,15 @@
     "backbone": "MobileViTXXS",
     "pretrained": true,
     "num_classes": 36,
-    "image_size": 124
+    "image_size": 124,
+    "warm_start": true,
+    "warm_start_hf_repo_id": "hoangphihung442004/Results_Tricascade_Waste",
+    "warm_start_hf_repo_type": "dataset",
+    "warm_start_hf_revision": "teacher_ldam",
+    "warm_start_hf_filename": "MobileViTXXS_cv10_all_monitor-accuracy_ldam-m0.5-s16_cos-w3_mix0.2-cut1_img124_20261203_165652.zip",
+    "warm_start_local_dir": "student_weights/mobilevit_xxs_124",
+    "warm_start_auto_download": true,
+    "warm_start_cleanup_zip": true
   },
   "teacher": {
     "backbone": "MambaOutTiny",
@@ -44,7 +52,7 @@
     "label_smoothing": 0.0
   },
   "scheduler": {
-    "type": "onecycle",
+    "type": "cosine",
     "warmup_epochs": 3,
     "min_lr": 1e-6,
     "pct_start": 0.05,
