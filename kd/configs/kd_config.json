@@ -52,7 +52,7 @@
     "label_smoothing": 0.0
   },
   "scheduler": {
-    "type": "cosine",
+    "type": "onecycle",
     "warmup_epochs": 3,
     "min_lr": 1e-6,
     "pct_start": 0.05,
