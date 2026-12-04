@@ -4,7 +4,7 @@
   "batch_size": 32,
   "dataloader_workers": -1,
   "prefetch_factor": null,
-  "learning_rate": 1e-4,
+  "learning_rate": 1e-3,
   "weight_decay": 1e-4,
   "ckpt_dir": "checkpoint/",
   "monitor": "accuracy",
@@ -44,9 +44,12 @@
     "label_smoothing": 0.0
   },
   "scheduler": {
-    "type": "cosine",
+    "type": "onecycle",
     "warmup_epochs": 3,
-    "min_lr": 1e-6
+    "min_lr": 1e-6,
+    "pct_start": 0.05,
+    "div_factor": 25.0,
+    "final_div_factor": 40.0
   },
   "augmentation": {
     "mixup_alpha": 0.2,

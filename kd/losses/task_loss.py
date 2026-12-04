@@ -138,9 +138,29 @@ def build_lr_scheduler(
     scheduler_cfg: SchedulerConfig,
     total_epochs: int,
     base_lr: float,
+    steps_per_epoch: int = 1,
 ) -> Optional[optim.lr_scheduler.LRScheduler]:
     if scheduler_cfg.type == "constant":
         return None
+    if scheduler_cfg.type == "onecycle":
+        sched = optim.lr_scheduler.OneCycleLR(
+            optimizer,
+            max_lr=float(base_lr),
+            epochs=max(1, int(total_epochs)),
+            steps_per_epoch=max(1, int(steps_per_epoch)),
+            pct_start=float(scheduler_cfg.pct_start),
+            anneal_strategy="cos",
+            div_factor=float(scheduler_cfg.div_factor),
+            final_div_factor=float(scheduler_cfg.final_div_factor),
+        )
+        init_lr = float(base_lr) / float(scheduler_cfg.div_factor)
+        end_lr = init_lr / float(scheduler_cfg.final_div_factor)
+        logger.info(
+            f"Built OneCycleLR: init_lr={init_lr:.2e} -> max_lr={base_lr:.2e} -> min_lr={end_lr:.2e} "
+            f"(epochs={total_epochs}, steps/ep={steps_per_epoch}, pct_start={scheduler_cfg.pct_start}, "
+            f"div={scheduler_cfg.div_factor}, final_div={scheduler_cfg.final_div_factor})"
+        )
+        return sched
     if scheduler_cfg.type == "cosine":
         warmup_epochs = max(0, int(scheduler_cfg.warmup_epochs))
         min_lr_ratio = float(scheduler_cfg.min_lr) / max(float(base_lr), 1e-12)
