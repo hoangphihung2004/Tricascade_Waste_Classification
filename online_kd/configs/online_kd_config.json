@@ -57,7 +57,7 @@
     "mix_prob": 0.5
   },
   "kd": {
-    "method": "none",
+    "method": "rkd",
     "mutual": true,
     "student_kd_weight": 1.0,
     "teacher_kd_weight": 0.5,
