@@ -43,9 +43,12 @@ class LossConfig(BaseModel):
 
 
 class SchedulerConfig(BaseModel):
-    type: Literal["cosine", "constant"] = "cosine"
+    type: Literal["cosine", "onecycle", "constant"] = "onecycle"
     warmup_epochs: int = 3
     min_lr: float = 1e-6
+    pct_start: float = 0.05
+    div_factor: float = 25.0
+    final_div_factor: float = 40.0
 
 
 class AugmentationConfig(BaseModel):
@@ -102,7 +105,7 @@ class KDConfig(BaseModel):
     batch_size: int = 32
     dataloader_workers: int = -1
     prefetch_factor: Optional[int] = None
-    learning_rate: float = 1e-4
+    learning_rate: float = 1e-3
     weight_decay: float = 1e-4
     ckpt_dir: str = "checkpoint/"
     monitor: Literal["accuracy", "loss"] = "accuracy"
