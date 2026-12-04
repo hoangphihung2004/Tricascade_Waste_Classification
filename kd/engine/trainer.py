@@ -83,7 +83,9 @@ class OfflineKDTrainer:
             scheduler_cfg=cfg.scheduler,
             total_epochs=cfg.epochs,
             base_lr=cfg.learning_rate,
+            steps_per_epoch=len(self.train_loader),
         )
+        self._step_scheduler_per_batch = cfg.scheduler.type == "onecycle"
 
     def _compute_task_loss(
         self,
@@ -227,6 +229,8 @@ class OfflineKDTrainer:
 
                     loss_total.backward()
                     self.optimizer.step()
+                    if self.scheduler is not None and self._step_scheduler_per_batch:
+                        self.scheduler.step()
 
                     bs = targets.size(0)
                     sum_total += float(loss_total.item()) * bs
@@ -235,7 +239,7 @@ class OfflineKDTrainer:
                     n_samples += bs
 
                 current_lr = self.optimizer.param_groups[0]["lr"]
-                if self.scheduler is not None:
+                if self.scheduler is not None and not self._step_scheduler_per_batch:
                     self.scheduler.step()
 
                 val_metrics = evaluate_student(
