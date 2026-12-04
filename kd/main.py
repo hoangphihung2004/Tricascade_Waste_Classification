@@ -16,7 +16,13 @@ from data import DualRAMImageCache, DualWasteDataLoader
 from engine import OfflineKDTrainer, write_cv_summary_csv
 from losses import build_task_criterion
 from losses.distillers import build_distiller
-from models import build_student_extractor, ensure_teacher_weights, load_teacher_extractor
+from models import (
+    build_student_extractor,
+    ensure_student_warmstart_weights,
+    ensure_teacher_weights,
+    load_student_warmstart_weights,
+    load_teacher_extractor,
+)
 from utils import seed_everything, upload_kd_artifacts
 
 
@@ -74,6 +80,10 @@ def main() -> None:
         # Automatically download ALL requested Teacher fold checkpoints from HF upfront
         ensure_teacher_weights(cfg.teacher, folds=folds_to_run, kd_root=KD_ROOT)
 
+    if cfg.student.warm_start:
+        # Automatically download ALL requested standalone Student 124 checkpoints from HF upfront
+        ensure_student_warmstart_weights(cfg.student, folds=folds_to_run, kd_root=KD_ROOT)
+
     shared_ram_cache = None
     if cfg.cache_mode == "ram":
         shared_ram_cache = DualRAMImageCache(
@@ -101,6 +111,13 @@ def main() -> None:
         test_loader = data_mgr.get_dataloader("test", shuffle=False, drop_last=False)
 
         student = build_student_extractor(cfg.student, cfg.loss)
+        if cfg.student.warm_start:
+            load_student_warmstart_weights(
+                student=student,
+                student_cfg=cfg.student,
+                fold_index=fold_idx,
+                kd_root=KD_ROOT,
+            )
         if use_teacher:
             teacher, expected_val_acc = load_teacher_extractor(
                 teacher_cfg=cfg.teacher,

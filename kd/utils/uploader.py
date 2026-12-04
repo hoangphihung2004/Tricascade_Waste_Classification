@@ -15,6 +15,7 @@ EXCLUDED_DIR_NAMES = {
     "__pycache__",
     "Results",
     "teacher_weights",
+    "student_weights",
     "Tricascade_Waste_Dataset",
     ".cache",
 }
@@ -43,8 +44,9 @@ def build_artifact_filename(cfg: KDConfig, folds_run: List[int]) -> str:
         kd_tag += f"-T{cfg.kd.temperature:g}-a{cfg.kd.dkd_alpha:g}-b{cfg.kd.dkd_beta:g}"
     elif kd_tag == "kd":
         kd_tag += f"-T{cfg.kd.temperature:g}"
+    warm_tag = "warm_" if getattr(cfg.student, "warm_start", False) else ""
     return (
-        f"{cfg.student.backbone}_kd-{kd_tag}_w{cfg.kd.kd_weight:g}_"
+        f"{cfg.student.backbone}_{warm_tag}kd-{kd_tag}_w{cfg.kd.kd_weight:g}_"
         f"cv{cfg.dataset_splitter.num_folds}_{fold_tag}_"
         f"t{cfg.teacher.image_size}-s{cfg.student.image_size}_{ts}.zip"
     )

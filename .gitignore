@@ -13,6 +13,8 @@ checkpoint/
 **/checkpoint/
 teacher_weights/
 **/teacher_weights/
+student_weights/
+**/student_weights/
 *.pt
 *.pth
 *.onnx
