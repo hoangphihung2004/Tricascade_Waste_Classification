@@ -40,7 +40,7 @@ def _load_split_csv(csv_path: Path, ds_root: Path) -> Tuple[List[Path], List[int
     with csv_path.open("r", encoding="utf-8") as f:
         reader = csv.DictReader(f)
         for row in reader:
-            rel = row.get("rel_path") or row.get("path") or row.get("filepath") or row.get("image_path")
+            rel = row.get("relative_path") or row.get("rel_path") or row.get("path") or row.get("filepath") or row.get("image_path")
             p = Path(rel)
             if not p.is_absolute():
                 p = ds_root / p
