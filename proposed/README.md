@@ -1,29 +1,35 @@
-# Proposed MobileViT Architecture — Step A: `RepCross-Stem` Ablation
+# TriCascade Waste Classification — Proposed MobileViT (`proposed/`)
 
-Clean, standalone architecture branch (`mobilevit_proposed`) built directly on the **exact Baseline CE protocol** (`image_size=124`, `batch_size=32`, `epochs=100`, `AdamW lr=1e-4, wd=1e-4`, `CrossEntropyLoss`, `EarlyStopping monitor=val_loss patience=15`, `seed=42`, `splits/cv_10fold`).
+Nhánh `mobilevit_proposed` cho lộ trình cải tiến kiến trúc tuần tự trên **chuẩn Baseline CE nguyên bản** (`image_size=124`, `batch_size=32`, `epochs=100`, `AdamW lr=1e-4, wd=1e-4`, `CrossEntropyLoss`, `EarlyStopping monitor="loss" patience=15`, `seed=42`).
 
-## Step A Ablation Variants (`fold_00`, Baseline CE `E0 = 86.96% Acc / 81.11% F1`)
+## Key Design
 
-| Code | CLI `--backbone` | Stem Design | Deploy Graph |
-| :--- | :--- | :--- | :--- |
-| **E0** | `E0_Baseline_CE` | Original `Conv 3x3 (s=2)` | `1x Conv 3x3 (s=2)` |
-| **E1** | `E1_Stride1_3x3` | Single-branch `Conv 3x3 (s=1)` | `1x Conv 3x3 (s=1)` |
-| **E2** | `E2_Single_5x5` | Single-branch `Conv 5x5 (s=1)` (center `3x3` pretrained) | `1x Conv 5x5 (s=1)` |
-| **E3a** | `E3a_TwoBranch_3x3_1x5` | 2-branch `3x3 + 1x5` (`BatchNorm2d + SiLU`) | Re-param `1x Conv 3x5` |
-| **E3b** | `E3b_TwoBranch_3x3_5x1` | 2-branch `3x3 + 5x1` (`BatchNorm2d + SiLU`) | Re-param `1x Conv 5x3` |
-| **E4** | `E4_RepCrossStem` | **3-branch `3x3 + 1x5 + 5x1` (`RepCross-Stem`)** | **Re-param `1x Conv 5x5`** |
+* **100% Config-Driven (giống hệt `baselines/`):** Mọi tham số (`model.backbone`, `selected_folds`, `epochs`, `batch_size`, `image_size`, HF upload) đều chỉnh trực tiếp trong `config/train_config.json` và `config/artifact_upload_config.json` — không truyền cờ dòng lệnh.
+* **Hugging Face Artifact Upload:** Tự động nén code + checkpoint/kết quả và upload lên branch **`mobilevit_proposed`** của `hoangphihung442004/Results_Tricascade_Waste`.
+* **Auto Deploy Re-parameterization Check:** Với các biến thể dùng `RepCrossStem` (`E3a`, `E3b`, `E4`), sau khi đánh giá Test trên checkpoint tốt nhất, trainer tự động gộp `switch_to_deploy()`, kiểm chứng sai số số học (`max_abs_diff`), đo lại `Params / GFLOPs / Latency / FPS` bản deploy và lưu vào `deploy_reparam_verification.json`.
 
-## Quick Usage
+## Available Backbones (`MODEL_REGISTRY` — Bước A: Stem Ablation)
+
+Chỉnh trường `"backbone"` trong `config/train_config.json`:
+
+| Giá trị `"backbone"` | Cấu hình Stem | Bản Deploy |
+| :--- | :--- | :--- |
+| `E0_Baseline_CE` | Gốc `Conv 3x3 (stride=2)` | `1x Conv 3x3 (s=2)` |
+| `E1_Stride1_3x3` | 1 nhánh `Conv 3x3 (stride=1)` | `1x Conv 3x3 (s=1)` |
+| `E2_Single_5x5` | 1 nhánh `Conv 5x5 (stride=1)` *(lõi `3x3` pretrained)* | `1x Conv 5x5 (s=1)` |
+| `E3a_TwoBranch_3x3_1x5` | 2 nhánh `3x3 + 1x5` (`BatchNorm2d + SiLU`) | Re-param `1x Conv 3x5` |
+| `E3b_TwoBranch_3x3_5x1` | 2 nhánh `3x3 + 5x1` (`BatchNorm2d + SiLU`) | Re-param `1x Conv 5x3` |
+| `E4_RepCrossStem` | **3 nhánh `3x3 + 1x5 + 5x1` (`RepCross-Stem`)** | **Re-param `1x Conv 5x5`** |
+
+## Usage on Marimo
+
+1. Mở `proposed/config/train_config.json`, chỉnh `"backbone"` (ví dụ `"E1_Stride1_3x3"` hoặc `"E4_RepCrossStem"`) và `"selected_folds": [0]`.
+2. Chạy giống hệt nhánh `baselines`:
 
 ```bash
-# Run any Step A ablation on fold_00 (100% Baseline CE protocol)
-cd proposed
-python main.py --backbone E1_Stride1_3x3 --folds 0
-python main.py --backbone E2_Single_5x5 --folds 0
-python main.py --backbone E3a_TwoBranch_3x3_1x5 --folds 0
-python main.py --backbone E3b_TwoBranch_3x3_5x1 --folds 0
-python main.py --backbone E4_RepCrossStem --folds 0
-
-# Verify exact re-parameterization equivalence (max_abs_diff < 1e-5)
-python tests/test_repcross_stem.py
+cd /marimo/Tricascade_Waste_Classification/proposed
+pip install --upgrade pip
+pip install -r requirements.txt
+nohup python main.py > main.log 2>&1 &
+tail -n +1 -f main.log
 ```

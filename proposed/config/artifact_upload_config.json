@@ -1,5 +1,5 @@
 {
-  "enabled": false,
+  "enabled": true,
   "source_dir": "/marimo/Tricascade_Waste_Classification",
   "zip_path": "/marimo/Tricascade_Waste_Classification.zip",
   "repo_id": "hoangphihung442004/Results_Tricascade_Waste",

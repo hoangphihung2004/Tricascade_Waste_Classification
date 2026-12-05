@@ -1,4 +1,3 @@
-import argparse
 import copy
 import json
 import logging
@@ -140,74 +139,11 @@ def run_single_fold_training(
     return os.path.join(config.ckpt_dir if config.ckpt_dir else "checkpoint", model_name), model_name
 
 
-def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="TriCascade 36-Class Waste Proposed MobileViT Architecture Ablation (Baseline CE Protocol)"
-    )
-    parser.add_argument(
-        "--config",
-        type=str,
-        default=str(Path(__file__).resolve().parent / "config" / "train_config.json"),
-        help="Path to train_config.json",
-    )
-    parser.add_argument(
-        "--upload-config",
-        type=str,
-        default=str(Path(__file__).resolve().parent / "config" / "artifact_upload_config.json"),
-        help="Path to artifact_upload_config.json",
-    )
-    parser.add_argument(
-        "--backbone",
-        type=str,
-        default=None,
-        choices=sorted(MODEL_REGISTRY.keys()),
-        help="Optional override for model.backbone",
-    )
-    parser.add_argument(
-        "--folds",
-        type=int,
-        nargs="+",
-        default=None,
-        help="Optional override for dataset_splitter.selected_folds (e.g. --folds 0 or --folds 0 1 2)",
-    )
-    parser.add_argument(
-        "--dataset-path",
-        type=str,
-        default=None,
-        help="Optional override for dataset_splitter.dataset_path",
-    )
-    parser.add_argument(
-        "--ckpt-dir",
-        type=str,
-        default=None,
-        help="Optional override for ckpt_dir",
-    )
-    parser.add_argument(
-        "--image-size",
-        type=int,
-        default=None,
-        help="Optional override for image_features.image_size",
-    )
-    return parser.parse_args()
-
-
 def main() -> None:
-    args = parse_args()
-    train_config_path = args.config
-    artifact_upload_config_path = args.upload_config
+    train_config_path = "config/train_config.json"
+    artifact_upload_config_path = "config/artifact_upload_config.json"
 
     config = TrainConfig.from_json(train_config_path)
-    if args.backbone is not None:
-        config.model.backbone = args.backbone
-    if args.folds is not None:
-        config.dataset_splitter.selected_folds = sorted(set(int(f) for f in args.folds))
-    if args.dataset_path is not None:
-        config.dataset_splitter.dataset_path = args.dataset_path
-    if args.ckpt_dir is not None:
-        config.ckpt_dir = args.ckpt_dir
-    if args.image_size is not None:
-        config.image_features.image_size = int(args.image_size)
-
     validate_backbone_config(config)
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -274,14 +210,13 @@ def main() -> None:
         )
         model_dir = out_dir
 
-    if os.path.exists(artifact_upload_config_path):
-        artifact_upload_config = ArtifactUploadConfig.from_json(artifact_upload_config_path)
-        upload_artifact_if_enabled(
-            upload_config=artifact_upload_config,
-            config=config,
-            active_model_name=active_model_name,
-            run_folds=run_folds,
-        )
+    artifact_upload_config = ArtifactUploadConfig.from_json(artifact_upload_config_path)
+    upload_artifact_if_enabled(
+        upload_config=artifact_upload_config,
+        config=config,
+        active_model_name=active_model_name,
+        run_folds=run_folds,
+    )
     logger.info("Proposed MobileViT training pipeline finished successfully!")
 
 
