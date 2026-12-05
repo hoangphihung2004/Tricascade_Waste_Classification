@@ -4,80 +4,60 @@ import timm
 import torch
 import torch.nn as nn
 
-from .repcross_stem import RepCrossStem, SingleWide5x5Stem
+from .tridown_stem import TriDownStem
 
 
 class MobileViTStemVariant(nn.Module):
     """
-    Step A Ablation wrapper for MobileViT-XXS keeping stages[0..4], final_conv, and head
-    100% identical to Baseline CE, varying ONLY the input stem:
-      - E0_Baseline_CE:        Original Conv 3x3 (stride=2) -> s4 = 4x4 on 124x124
-      - E1_Stride1_3x3:        Single-branch Conv 3x3 (stride=1) -> s4 = 8x8
-      - E2_Single_5x5:         Single-branch Conv 5x5 (stride=1, center 3x3 pretrained)
-      - E3a_TwoBranch_3x3_1x5: 2-branch RepCrossStem (3x3 + 1x5)
-      - E3b_TwoBranch_3x3_5x1: 2-branch RepCrossStem (3x3 + 5x1)
-      - E4_RepCrossStem:       3-branch RepCrossStem (3x3 + 1x5 + 5x1, deploys as 1x Conv 5x5)
+    Step A Ablation wrapper for MobileViT-XXS (124x124, GFLOPs <= 0.51) on exact Baseline CE:
+      - S0_Baseline_CE:      Original Conv 3x3 (s=2) -> s2=16x16, s3=8x8, s4=4x4 (~0.163 GFLOPs)
+      - S1_Stem_SPD:         2-branch Orig 3x3 (s=2) + PixelUnshuffle(2)->1x1    (~0.165 GFLOPs)
+      - S2_Stem_MaxPool:     2-branch Orig 3x3 (s=2) + MaxPool(2x2)->1x1         (~0.164 GFLOPs)
+      - S3_TriDownStem:      3-branch TriDown-Stem (Orig + SPD + MaxPool, s=2)   (~0.166 GFLOPs)
+      - S4_Ref_Stage3S1:     Orig 3x3 (s=2) + stage3_stride=1 (s3=16x16, s4=8x8) (~0.35 GFLOPs)
+      - S4_TriDown_Stage3S1: TriDown-Stem + stage3_stride=1   (s3=16x16, s4=8x8) (~0.35 GFLOPs)
     """
 
     def __init__(
         self,
         stem_mode: str,
         model_name: str,
+        stage3_stride: int = 2,
         classes_num: int = 36,
         pretrained: bool = True,
-        init_aux_bn_weight: float = 0.1,
     ) -> None:
         super().__init__()
         self.stem_mode = stem_mode
+        self.stage3_stride = int(stage3_stride)
         self.model_name = model_name
+
         self.model = timm.create_model(
             "mobilevit_xxs",
             pretrained=pretrained,
             num_classes=classes_num,
         )
 
-        if stem_mode == "orig_s2":
+        if stem_mode == "orig":
             pass
-        elif stem_mode == "s1_3x3":
-            self.model.stem.conv.stride = (1, 1)
-        elif stem_mode == "s1_5x5":
-            self.model.stem = SingleWide5x5Stem(self.model.stem)
-        elif stem_mode == "repcross_h":
-            self.model.stem = RepCrossStem(
-                self.model.stem,
-                use_h_branch=True,
-                use_v_branch=False,
-                init_aux_bn_weight=init_aux_bn_weight,
-            )
-        elif stem_mode == "repcross_v":
-            self.model.stem = RepCrossStem(
-                self.model.stem,
-                use_h_branch=False,
-                use_v_branch=True,
-                init_aux_bn_weight=init_aux_bn_weight,
-            )
-        elif stem_mode == "repcross_hv":
-            self.model.stem = RepCrossStem(
-                self.model.stem,
-                use_h_branch=True,
-                use_v_branch=True,
-                init_aux_bn_weight=init_aux_bn_weight,
-            )
+        elif stem_mode == "spd":
+            self.model.stem = TriDownStem(self.model.stem, use_spd=True, use_max=False)
+        elif stem_mode == "max":
+            self.model.stem = TriDownStem(self.model.stem, use_spd=False, use_max=True)
+        elif stem_mode == "tridown":
+            self.model.stem = TriDownStem(self.model.stem, use_spd=True, use_max=True)
         else:
             raise ValueError(f"Unsupported stem_mode='{stem_mode}'")
+
+        if self.stage3_stride == 1:
+            for mod in self.model.stages[3][0].modules():
+                if isinstance(mod, nn.Conv2d) and mod.stride == (2, 2):
+                    mod.stride = (1, 1)
 
     def get_name(self) -> str:
         return self.model_name
 
-    def supports_reparameterize(self) -> bool:
-        return isinstance(self.model.stem, RepCrossStem)
-
-    def switch_to_deploy(self) -> None:
-        if isinstance(self.model.stem, RepCrossStem):
-            self.model.stem.switch_to_deploy()
-
     def get_stem_stats(self) -> Dict[str, float]:
-        if isinstance(self.model.stem, RepCrossStem):
+        if isinstance(self.model.stem, TriDownStem):
             return self.model.stem.get_stem_stats()
         return {}
 
@@ -85,61 +65,67 @@ class MobileViTStemVariant(nn.Module):
         return self.model(x)
 
 
-class E0_Baseline_CE(MobileViTStemVariant):
+class S0_Baseline_CE(MobileViTStemVariant):
     def __init__(self, classes_num: int = 36, pretrained: bool = True) -> None:
         super().__init__(
-            stem_mode="orig_s2",
-            model_name="e0_baseline_ce",
+            stem_mode="orig",
+            model_name="s0_baseline_ce",
+            stage3_stride=2,
             classes_num=classes_num,
             pretrained=pretrained,
         )
 
 
-class E1_Stride1_3x3(MobileViTStemVariant):
+class S1_Stem_SPD(MobileViTStemVariant):
     def __init__(self, classes_num: int = 36, pretrained: bool = True) -> None:
         super().__init__(
-            stem_mode="s1_3x3",
-            model_name="e1_stride1_3x3",
+            stem_mode="spd",
+            model_name="s1_stem_spd",
+            stage3_stride=2,
             classes_num=classes_num,
             pretrained=pretrained,
         )
 
 
-class E2_Single_5x5(MobileViTStemVariant):
+class S2_Stem_MaxPool(MobileViTStemVariant):
     def __init__(self, classes_num: int = 36, pretrained: bool = True) -> None:
         super().__init__(
-            stem_mode="s1_5x5",
-            model_name="e2_single_5x5",
+            stem_mode="max",
+            model_name="s2_stem_maxpool",
+            stage3_stride=2,
             classes_num=classes_num,
             pretrained=pretrained,
         )
 
 
-class E3a_TwoBranch_3x3_1x5(MobileViTStemVariant):
+class S3_TriDownStem(MobileViTStemVariant):
     def __init__(self, classes_num: int = 36, pretrained: bool = True) -> None:
         super().__init__(
-            stem_mode="repcross_h",
-            model_name="e3a_twobranch_3x3_1x5",
+            stem_mode="tridown",
+            model_name="s3_tridown_stem",
+            stage3_stride=2,
             classes_num=classes_num,
             pretrained=pretrained,
         )
 
 
-class E3b_TwoBranch_3x3_5x1(MobileViTStemVariant):
+class S4_Ref_Stage3S1(MobileViTStemVariant):
     def __init__(self, classes_num: int = 36, pretrained: bool = True) -> None:
         super().__init__(
-            stem_mode="repcross_v",
-            model_name="e3b_twobranch_3x3_5x1",
+            stem_mode="orig",
+            model_name="s4_ref_stage3s1",
+            stage3_stride=1,
             classes_num=classes_num,
             pretrained=pretrained,
         )
 
 
-class E4_RepCrossStem(MobileViTStemVariant):
+class S4_TriDown_Stage3S1(MobileViTStemVariant):
     def __init__(self, classes_num: int = 36, pretrained: bool = True) -> None:
         super().__init__(
-            stem_mode="repcross_hv",
-            model_name="e4_repcross_stem",
+            stem_mode="tridown",
+            model_name="s4_tridown_stage3s1",
+            stage3_stride=1,
             classes_num=classes_num,
             pretrained=pretrained,
         )

@@ -1,4 +1,3 @@
-import copy
 import json
 import logging
 import os
@@ -296,55 +295,13 @@ class ImageTrainer:
             num_steps=50,
         )
 
-        # Log stem diagnostics and verify exact deploy re-parameterization when supported
+        # Log learned stem branch BN gamma magnitudes for paper diagnostics
         stem_stats = self.model.get_stem_stats() if hasattr(self.model, "get_stem_stats") else {}
         if stem_stats:
             logger.info(f"Learned Stem Branch Stats: {stem_stats}")
-
-        if hasattr(self.model, "supports_reparameterize") and self.model.supports_reparameterize():
-            deploy_model = copy.deepcopy(self.model).to(self.device)
-            deploy_model.eval()
-            with torch.no_grad():
-                probe = torch.randn(2, 3, img_size, img_size, device=self.device)
-                out_train_graph = self.model(probe)["logits"]
-                deploy_model.switch_to_deploy()
-                out_deploy_graph = deploy_model(probe)["logits"]
-                max_abs_diff = float((out_train_graph - out_deploy_graph).abs().max().item())
-
-            deploy_complexity = profile_model_complexity(
-                model=deploy_model,
-                device=self.device,
-                input_shape=(1, 3, img_size, img_size),
-            )
-            deploy_timer = InferenceTimer(model=deploy_model, device=self.device)
-            deploy_latency_ms, deploy_fps = deploy_timer.measure_latency_per_sample(
-                input_shape=(1, 3, img_size, img_size),
-                warm_up_steps=10,
-                num_steps=50,
-            )
-            deploy_info = {
-                "stem_stats": stem_stats,
-                "reparam_max_abs_diff": max_abs_diff,
-                "train_graph_complexity": complexity,
-                "deploy_complexity": deploy_complexity,
-                "train_graph_latency_ms": round(float(latency_ms), 4),
-                "train_graph_fps": round(float(throughput_fps), 2),
-                "deploy_latency_ms": round(float(deploy_latency_ms), 4),
-                "deploy_fps": round(float(deploy_fps), 2),
-            }
-            deploy_json = os.path.join(self.ckpt_dir, "deploy_reparam_verification.json")
-            with open(deploy_json, "w", encoding="utf-8") as f:
-                json.dump(deploy_info, f, indent=2)
-            logger.info(
-                f"Deploy Re-param Verified | max_abs_diff={max_abs_diff:.2e} | "
-                f"Deploy Params={deploy_complexity.get('Total Params (M)')}M | "
-                f"Deploy GFLOPs={deploy_complexity.get('GFLOPs')} | "
-                f"Deploy Latency={deploy_latency_ms:.3f}ms ({deploy_fps:.1f} FPS)"
-            )
-            # Report deployed complexity & latency in summary.json so paper tables reflect actual deployment cost
-            complexity = deploy_complexity
-            latency_ms = deploy_latency_ms
-            throughput_fps = deploy_fps
+            stats_path = os.path.join(self.ckpt_dir, "stem_branch_stats.json")
+            with open(stats_path, "w", encoding="utf-8") as f:
+                json.dump(stem_stats, f, indent=2)
 
         if best_val_statistics is not None:
             self.history_logger.save_summary(

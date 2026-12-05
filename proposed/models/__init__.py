@@ -1,24 +1,24 @@
 from .image_model import ImageModel
 from .mobilevit_variants import (
-    E0_Baseline_CE,
-    E1_Stride1_3x3,
-    E2_Single_5x5,
-    E3a_TwoBranch_3x3_1x5,
-    E3b_TwoBranch_3x3_5x1,
-    E4_RepCrossStem,
     MobileViTStemVariant,
+    S0_Baseline_CE,
+    S1_Stem_SPD,
+    S2_Stem_MaxPool,
+    S3_TriDownStem,
+    S4_Ref_Stage3S1,
+    S4_TriDown_Stage3S1,
 )
 from .mobilevit_xxs import MobileViTXXS
-from .repcross_stem import RepCrossStem, SingleWide5x5Stem
+from .tridown_stem import TriDownStem
 
 MODEL_REGISTRY = {
     "MobileViTXXS": MobileViTXXS,
-    "E0_Baseline_CE": E0_Baseline_CE,
-    "E1_Stride1_3x3": E1_Stride1_3x3,
-    "E2_Single_5x5": E2_Single_5x5,
-    "E3a_TwoBranch_3x3_1x5": E3a_TwoBranch_3x3_1x5,
-    "E3b_TwoBranch_3x3_5x1": E3b_TwoBranch_3x3_5x1,
-    "E4_RepCrossStem": E4_RepCrossStem,
+    "S0_Baseline_CE": S0_Baseline_CE,
+    "S1_Stem_SPD": S1_Stem_SPD,
+    "S2_Stem_MaxPool": S2_Stem_MaxPool,
+    "S3_TriDownStem": S3_TriDownStem,
+    "S4_Ref_Stage3S1": S4_Ref_Stage3S1,
+    "S4_TriDown_Stage3S1": S4_TriDown_Stage3S1,
 }
 
 __all__ = [
@@ -26,12 +26,11 @@ __all__ = [
     "MODEL_REGISTRY",
     "MobileViTXXS",
     "MobileViTStemVariant",
-    "RepCrossStem",
-    "SingleWide5x5Stem",
-    "E0_Baseline_CE",
-    "E1_Stride1_3x3",
-    "E2_Single_5x5",
-    "E3a_TwoBranch_3x3_1x5",
-    "E3b_TwoBranch_3x3_5x1",
-    "E4_RepCrossStem",
+    "TriDownStem",
+    "S0_Baseline_CE",
+    "S1_Stem_SPD",
+    "S2_Stem_MaxPool",
+    "S3_TriDownStem",
+    "S4_Ref_Stage3S1",
+    "S4_TriDown_Stage3S1",
 ]

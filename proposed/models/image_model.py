@@ -29,15 +29,6 @@ class ImageModel(nn.Module):
     def get_name(self) -> str:
         return self.model_name
 
-    def supports_reparameterize(self) -> bool:
-        return hasattr(self.backbone, "supports_reparameterize") and bool(
-            self.backbone.supports_reparameterize()
-        )
-
-    def switch_to_deploy(self) -> None:
-        if hasattr(self.backbone, "switch_to_deploy"):
-            self.backbone.switch_to_deploy()
-
     def get_stem_stats(self) -> Dict[str, float]:
         if hasattr(self.backbone, "get_stem_stats"):
             return self.backbone.get_stem_stats()

@@ -13,7 +13,7 @@
   "delta": 0.0,
   "cache_mode": "ram",
   "model": {
-    "backbone": "E4_RepCrossStem",
+    "backbone": "S3_TriDownStem",
     "pretrained": true,
     "num_classes": 36
   },
