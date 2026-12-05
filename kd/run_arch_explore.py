@@ -22,11 +22,13 @@ KD_ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(KD_ROOT))
 
 from configs.schema import LossConfig, SchedulerConfig
-from data.transforms import IMAGENET_MEAN, IMAGENET_STD
 from engine.metrics import measure_student_complexity
 from losses.task_loss import WasteLDAMLoss, build_lr_scheduler, build_task_criterion
 from models.freqproto_mobilevit import PRESET_VARIANTS, build_freqproto_mobilevit
 from utils.seed import seed_everything
+
+IMAGENET_MEAN = (0.485, 0.456, 0.406)
+IMAGENET_STD = (0.229, 0.224, 0.225)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
 logger = logging.getLogger("arch_explore")
