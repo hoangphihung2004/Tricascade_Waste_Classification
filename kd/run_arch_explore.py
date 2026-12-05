@@ -25,6 +25,7 @@ from configs.schema import LossConfig, SchedulerConfig
 from engine.metrics import measure_student_complexity
 from losses.task_loss import WasteLDAMLoss, build_lr_scheduler, build_task_criterion
 from models.freqproto_mobilevit import PRESET_VARIANTS, build_freqproto_mobilevit
+from models.lk_hla import LKHLA_PRESETS, build_lkhla_mobilevit
 from models.ls_gla import LSGLA_PRESETS, build_lsgla_mobilevit
 from utils.seed import seed_everything
 
@@ -158,7 +159,7 @@ def evaluate_model(model: nn.Module, loader: DataLoader, device: torch.device) -
 
 
 def main():
-    all_variants = list(PRESET_VARIANTS.keys()) + list(LSGLA_PRESETS.keys())
+    all_variants = list(PRESET_VARIANTS.keys()) + list(LSGLA_PRESETS.keys()) + list(LKHLA_PRESETS.keys())
     p = argparse.ArgumentParser()
     p.add_argument("--variant", required=True, choices=all_variants)
     p.add_argument("--fold", type=int, default=0)
@@ -207,7 +208,11 @@ def main():
     te_loader = DataLoader(te_ds, batch_size=64, shuffle=False, num_workers=4, pin_memory=True)
 
     # 2. Build model & measure exact complexity
-    if args.variant in LSGLA_PRESETS:
+    if args.variant in LKHLA_PRESETS:
+        cfg = LKHLA_PRESETS[args.variant]
+        model = build_lkhla_mobilevit(cfg, pretrained=True)
+        is_pgsa = False
+    elif args.variant in LSGLA_PRESETS:
         cfg = LSGLA_PRESETS[args.variant]
         model = build_lsgla_mobilevit(cfg, pretrained=True)
         is_pgsa = False
@@ -323,7 +328,9 @@ def main():
             )
 
     # 5. Final Test Evaluation on Best Checkpoint
-    if args.variant in LSGLA_PRESETS:
+    if args.variant in LKHLA_PRESETS:
+        best_model = build_lkhla_mobilevit(cfg, pretrained=False).to(device)
+    elif args.variant in LSGLA_PRESETS:
         best_model = build_lsgla_mobilevit(cfg, pretrained=False).to(device)
     else:
         best_model = build_freqproto_mobilevit(cfg, pretrained=False).to(device)
