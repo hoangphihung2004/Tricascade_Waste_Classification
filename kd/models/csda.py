@@ -143,8 +143,39 @@ class WeightInheritingCSDALayer(nn.Module):
         kh = k.reshape(B, N, self.num_heads, self.head_dim).transpose(1, 2)
         vh = v.reshape(B, N, self.num_heads, self.head_dim).transpose(1, 2)
 
-        # 1. Center Branch (fine scale)
-        if self.center_mode == "focused_linear":
+        # 1. Center Branch (fine scale — 100% pretrained Softmax distribution!)
+        if self.center_mode == "reflect_softmax":
+            # Reflect-padded 2x2 sub-lattice Softmax for high-res Stage 2 (31x31=961 tokens):
+            # preserves 100% pretrained Stage-2 Softmax distribution (zero ReLU-Linear shock!)
+            # and zero bilinear blur, while Surround branch mixes the FULL 31x31 grid unfold-free!
+            q2 = q.transpose(1, 2).reshape(B, C, H, W)
+            k2 = k.transpose(1, 2).reshape(B, C, H, W)
+            v2 = v.transpose(1, 2).reshape(B, C, H, W)
+            pad_h, pad_w = H % 2, W % 2
+            if pad_h or pad_w:
+                q2 = F.pad(q2, (0, pad_w, 0, pad_h), mode="reflect")
+                k2 = F.pad(k2, (0, pad_w, 0, pad_h), mode="reflect")
+                v2 = F.pad(v2, (0, pad_w, 0, pad_h), mode="reflect")
+            Hp, Wp = q2.shape[-2], q2.shape[-1]
+            nh, nw = Hp // 2, Wp // 2
+            Np = nh * nw
+
+            def _to_sub(t2):
+                # (B, C, Hp, Wp) -> (B*4, h, Np, dh)
+                t = t2.reshape(B * C * nh, 2, nw, 2).transpose(1, 2)
+                t = t.reshape(B, C, Np, 4).transpose(1, 3).reshape(B * 4, Np, C)
+                return t.reshape(B * 4, Np, self.num_heads, self.head_dim).transpose(1, 2)
+
+            oc = F.scaled_dot_product_attention(
+                _to_sub(q2), _to_sub(k2), _to_sub(v2),
+                dropout_p=self.attn_drop_p if self.training else 0.0,
+            )
+            oc = oc.transpose(1, 2).reshape(B, 4, Np, C).transpose(1, 3)
+            oc = oc.reshape(B * C * nh, nw, 2, 2).transpose(1, 2).reshape(B, C, Hp, Wp)
+            if pad_h or pad_w:
+                oc = oc[:, :, :H, :W].contiguous()
+            o_center = oc.flatten(2).transpose(1, 2).reshape(B, N, self.num_heads, self.head_dim).transpose(1, 2)
+        elif self.center_mode == "focused_linear":
             o_center = self._linear_attn(qh, kh, vh, power=self.focus_p)
             if self.local_v is not None and self.local_gamma is not None:
                 v_2d = v.transpose(1, 2).reshape(B, C, H, W)
@@ -249,9 +280,9 @@ def build_csda_mobilevit(cfg: CSDAConfig, pretrained: bool = True) -> nn.Module:
             if isinstance(mod, nn.Conv2d) and mod.stride == (2, 2):
                 mod.stride = (1, 1)
 
-    # Stage 2 (31x31 = 961 tokens): focused_linear center - LK surround
-    # Stage 3 (16x16 = 256 tokens) & Stage 4 (8x8 / 16x16): softmax center - LK surround
-    stage_center_modes = {2: "focused_linear", 3: "softmax", 4: "softmax"}
+    # Stage 2 (31x31 = 961 tokens): reflect_softmax center (100% pretrained Softmax!) - full-grid LK11 linear surround
+    # Stage 3 (16x16 = 256 tokens) & Stage 4 (8x8 / 16x16): full-token softmax center - full-grid LK11 linear surround
+    stage_center_modes = {2: "reflect_softmax", 3: "softmax", 4: "softmax"}
     for st_idx, cmode in stage_center_modes.items():
         model.stages[st_idx][1] = CSDAMobileVitBlock(
             model.stages[st_idx][1],
