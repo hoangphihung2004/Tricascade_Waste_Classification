@@ -13,21 +13,111 @@ from models.freqproto_mobilevit import HFResidualStem, LSConvResidual
 class LargeKernelKV2D(nn.Module):
     """
     Factorized Large-Kernel Context Injection (1xK + Kx1) for 2D Key/Value feature maps.
+    Optionally Multi-Scale Strip (K={5, large_k}) to capture both tiny and elongated waste items.
     Zero-initialized residual gate preserves 100% of pretrained QKV representations at epoch 0.
     """
 
-    def __init__(self, dim: int, large_k: int = 11) -> None:
+    def __init__(self, dim: int, large_k: int = 11, multi_scale: bool = False) -> None:
         super().__init__()
+        self.multi_scale = bool(multi_scale)
         pad = large_k // 2
         self.dw = nn.Sequential(
             nn.Conv2d(dim, dim, kernel_size=(1, large_k), padding=(0, pad), groups=dim, bias=False),
             nn.Conv2d(dim, dim, kernel_size=(large_k, 1), padding=(pad, 0), groups=dim, bias=False),
             nn.BatchNorm2d(dim),
         )
+        if self.multi_scale:
+            self.dw_small = nn.Sequential(
+                nn.Conv2d(dim, dim, kernel_size=(1, 5), padding=(0, 2), groups=dim, bias=False),
+                nn.Conv2d(dim, dim, kernel_size=(5, 1), padding=(2, 0), groups=dim, bias=False),
+                nn.BatchNorm2d(dim),
+            )
+            self.gamma_s = nn.Parameter(torch.zeros(1, dim, 1, 1))
+        else:
+            self.dw_small = None
+            self.gamma_s = None
         self.gamma = nn.Parameter(torch.zeros(1, dim, 1, 1))
 
     def forward(self, x_2d: torch.Tensor) -> torch.Tensor:
-        return x_2d + self.gamma * self.dw(x_2d)
+        out = x_2d + self.gamma * self.dw(x_2d)
+        if self.multi_scale and self.dw_small is not None and self.gamma_s is not None:
+            out = out + self.gamma_s * self.dw_small(x_2d)
+        return out
+
+
+class LosslessSpaceToDepthStem(nn.Module):
+    """
+    Lossless Space-to-Depth Entry Stem (PixelUnshuffle 2x2: 124x124x3 -> 62x62x12)
+    fused as a zero-init residual alongside pretrained stride-2 stem.conv.
+    Preserves 100% of raw 124x124 pixels while keeping GFLOPs (2xMACs) strictly <= 0.51!
+    """
+
+    def __init__(self, orig_stem: nn.Module, out_chs: int = 16) -> None:
+        super().__init__()
+        self.orig_stem = orig_stem
+        self.s2d = nn.PixelUnshuffle(downscale_factor=2)
+        self.proj = nn.Sequential(
+            nn.Conv2d(12, out_chs, kernel_size=1, bias=False),
+            nn.BatchNorm2d(out_chs),
+            nn.SiLU(inplace=True),
+        )
+        self.gamma = nn.Parameter(torch.zeros(1, out_chs, 1, 1))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        base = self.orig_stem(x)
+        s2d_feat = self.proj(self.s2d(x))
+        if s2d_feat.shape[-2:] != base.shape[-2:]:
+            s2d_feat = F.adaptive_avg_pool2d(s2d_feat, output_size=base.shape[-2:])
+        return base + self.gamma * s2d_feat
+
+
+class DepthwiseAttnResWrapper(nn.Module):
+    """
+    Depth-wise Attention Residuals (AttnRes, inspired by SANA-Video 2.5):
+    Instead of relying solely on s4 or static FPN weights, computes sample-adaptive
+    softmax attention weights across multi-depth stage summaries (s2, s3, s4), allowing
+    tiny waste objects to dynamically draw more fine detail from s2/s3 while large objects
+    rely on s4. Zero-init residual preserves pretrained final_conv + head at epoch 0.
+    """
+
+    def __init__(self, backbone: nn.Module, s2_chs: int = 48, s3_chs: int = 64, out_chs: int = 320) -> None:
+        super().__init__()
+        self.backbone = backbone
+        self.head = backbone.head
+        self.backbone.head = nn.Identity()
+
+        self.proj2 = nn.Sequential(nn.Conv2d(s2_chs, out_chs, 1, bias=False), nn.BatchNorm2d(out_chs))
+        self.proj3 = nn.Sequential(nn.Conv2d(s3_chs, out_chs, 1, bias=False), nn.BatchNorm2d(out_chs))
+        self.query = nn.Parameter(torch.randn(1, 1, out_chs) * 0.02)
+        self.scale = out_chs ** -0.5
+        self.gamma = nn.Parameter(torch.zeros(1, out_chs, 1, 1))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = self.backbone.stem(x)
+        x = self.backbone.stages[0](x)
+        x = self.backbone.stages[1](x)
+        s2 = self.backbone.stages[2](x)
+        s3 = self.backbone.stages[3](s2)
+        s4_pre = self.backbone.stages[4](s3)
+        s4 = self.backbone.final_conv(s4_pre)  # (B, 320, H4, W4)
+
+        b2 = self.proj2(F.adaptive_avg_pool2d(s2, s4.shape[-2:]))
+        b3 = self.proj3(F.adaptive_avg_pool2d(s3, s4.shape[-2:]))
+        b4 = s4
+
+        # Sample-adaptive depth attention over pooled block summaries [b2, b3, b4]
+        summaries = torch.stack([b2.mean(dim=(2, 3)), b3.mean(dim=(2, 3)), b4.mean(dim=(2, 3))], dim=1)  # (B, 3, C)
+        s_norm = F.normalize(summaries, p=2, dim=-1)
+        scores = (s_norm * self.query).sum(dim=-1) * (self.scale * 16.0)  # (B, 3)
+        w = F.softmax(scores, dim=-1)  # (B, 3)
+
+        agg = (
+            w[:, 0].view(-1, 1, 1, 1) * b2
+            + w[:, 1].view(-1, 1, 1, 1) * b3
+            + w[:, 2].view(-1, 1, 1, 1) * b4
+        )
+        s4_out = s4 + self.gamma * agg
+        return self.head(s4_out)
 
 
 class WeightInheritingLKHLALayer(nn.Module):
@@ -51,6 +141,7 @@ class WeightInheritingLKHLALayer(nn.Module):
         attn_mode: str = "softmax",
         large_k: int = 11,
         use_lk_kv: bool = True,
+        multi_scale_kv: bool = False,
         use_local_focus: bool = True,
     ) -> None:
         super().__init__()
@@ -74,8 +165,8 @@ class WeightInheritingLKHLALayer(nn.Module):
         self.use_local_focus = bool(use_local_focus)
 
         if self.use_lk_kv:
-            self.lk_k = LargeKernelKV2D(self.attn_dim, large_k=large_k)
-            self.lk_v = LargeKernelKV2D(self.attn_dim, large_k=large_k)
+            self.lk_k = LargeKernelKV2D(self.attn_dim, large_k=large_k, multi_scale=multi_scale_kv)
+            self.lk_v = LargeKernelKV2D(self.attn_dim, large_k=large_k, multi_scale=multi_scale_kv)
         else:
             self.lk_k = self.lk_v = None
 
@@ -163,6 +254,7 @@ class LKHLAMobileVitBlock(nn.Module):
         attn_mode: str = "softmax",
         large_k: int = 11,
         use_lk_kv: bool = True,
+        multi_scale_kv: bool = False,
         use_local_focus: bool = True,
     ) -> None:
         super().__init__()
@@ -172,16 +264,25 @@ class LKHLAMobileVitBlock(nn.Module):
         self.conv_proj = orig_block.conv_proj
         self.conv_fusion = orig_block.conv_fusion
 
-        self.layers = nn.ModuleList([
-            WeightInheritingLKHLALayer(
-                tb,
-                attn_mode=attn_mode,
-                large_k=large_k,
-                use_lk_kv=use_lk_kv,
-                use_local_focus=use_local_focus,
+        n_layers = len(orig_block.transformer)
+        layers = []
+        for idx, tb in enumerate(orig_block.transformer):
+            if attn_mode == "interleaved":
+                # SANA-style interleaved: Linear layers ending with a Softmax anchor (e.g. 3:1 or 2:1)
+                layer_mode = "softmax" if (idx == n_layers - 1) else "linear"
+            else:
+                layer_mode = attn_mode
+            layers.append(
+                WeightInheritingLKHLALayer(
+                    tb,
+                    attn_mode=layer_mode,
+                    large_k=large_k,
+                    use_lk_kv=use_lk_kv,
+                    multi_scale_kv=multi_scale_kv,
+                    use_local_focus=use_local_focus,
+                )
             )
-            for tb in orig_block.transformer
-        ])
+        self.layers = nn.ModuleList(layers)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         shortcut = x
@@ -205,15 +306,19 @@ class LKHLAMobileVitBlock(nn.Module):
 class LKHLAConfig:
     name: str
     stem_stride: int = 1
+    stage3_stride: int = 2        # 2 (default) or 1 (keeps s3=16x16 when stem_stride=2)
     stage4_stride: int = 2        # 2 -> s16 (s4=8x8); 1 -> s8 (s4=16x16)
     hf_stem: bool = True
-    s2_mode: str = "linear"       # "linear" (SANA O(N) on 961 tokens) | "orig"
-    s3_mode: str = "softmax"      # "softmax" (full-token 256) | "linear"
-    s4_mode: str = "softmax"      # "softmax" (full-token 64 or 256) | "linear"
+    lossless_stem: bool = False   # Lossless Space-to-Depth (PixelUnshuffle 2x2) with stem_stride=2
+    s2_mode: str = "linear"       # "linear" | "softmax" | "interleaved" | "orig"
+    s3_mode: str = "softmax"      # "softmax" | "linear" | "interleaved"
+    s4_mode: str = "softmax"      # "softmax" | "linear" | "interleaved"
     large_k: int = 11
     use_lk_kv: bool = True
+    multi_scale_kv: bool = False  # Multi-scale strip K={5, large_k}
     use_local_focus: bool = True
     use_lsconv_s34: bool = False  # Optional Focus-Small LSConv residual at s3, s4
+    use_attnres: bool = False     # SANA-Video 2.5 Depth-wise AttnRes across s2, s3, s4
     num_classes: int = 36
     cosine_scale: float = 16.0
 
@@ -224,8 +329,15 @@ def build_lkhla_mobilevit(cfg: LKHLAConfig, pretrained: bool = True) -> nn.Modul
     if cfg.stem_stride == 1:
         model.stem.conv.stride = (1, 1)
 
-    if cfg.hf_stem:
+    if cfg.lossless_stem:
+        model.stem = LosslessSpaceToDepthStem(model.stem, out_chs=int(model.stem.conv.out_channels))
+    elif cfg.hf_stem:
         model.stem = HFResidualStem(model.stem, out_chs=int(model.stem.conv.out_channels))
+
+    if cfg.stage3_stride == 1:
+        for mod in model.stages[3][0].modules():
+            if isinstance(mod, nn.Conv2d) and mod.stride == (2, 2):
+                mod.stride = (1, 1)
 
     if cfg.stage4_stride == 1:
         for mod in model.stages[4][0].modules():
@@ -234,12 +346,13 @@ def build_lkhla_mobilevit(cfg: LKHLAConfig, pretrained: bool = True) -> nn.Modul
 
     stage_modes = {2: cfg.s2_mode, 3: cfg.s3_mode, 4: cfg.s4_mode}
     for st_idx, mode in stage_modes.items():
-        if mode in ("linear", "softmax"):
+        if mode in ("linear", "softmax", "interleaved"):
             model.stages[st_idx][1] = LKHLAMobileVitBlock(
                 model.stages[st_idx][1],
                 attn_mode=mode,
                 large_k=cfg.large_k,
                 use_lk_kv=cfg.use_lk_kv,
+                multi_scale_kv=cfg.multi_scale_kv,
                 use_local_focus=cfg.use_local_focus,
             )
 
@@ -252,6 +365,9 @@ def build_lkhla_mobilevit(cfg: LKHLAConfig, pretrained: bool = True) -> nn.Modul
     )
     if not replaced:
         raise RuntimeError(f"Failed to install Cosine head: {desc}")
+
+    if cfg.use_attnres:
+        return DepthwiseAttnResWrapper(model, s2_chs=48, s3_chs=64, out_chs=320)
     return model
 
 
@@ -285,8 +401,26 @@ LKHLA_PRESETS: Dict[str, LKHLAConfig] = {
         name="E6_lkhla_s32_light", stem_stride=2, stage4_stride=2, hf_stem=False,
         s2_mode="linear", s3_mode="softmax", s4_mode="softmax", large_k=11,
     ),
-    "E7_lkhla_s8_k11_300ep": LKHLAConfig(
-        name="E7_lkhla_s8_k11_300ep", stem_stride=1, stage4_stride=1,
+    "E7_lkhla_s8_k11_bs64": LKHLAConfig(
+        name="E7_lkhla_s8_k11_bs64", stem_stride=1, stage4_stride=1,
+        s2_mode="linear", s3_mode="softmax", s4_mode="softmax", large_k=11,
+    ),
+    # === Novel Mechanisms for Wave 5 ===
+    "E8_lkhla_s8_attnres": LKHLAConfig(
+        name="E8_lkhla_s8_attnres", stem_stride=1, stage4_stride=1,
+        s2_mode="linear", s3_mode="softmax", s4_mode="softmax", large_k=11, use_attnres=True,
+    ),
+    "E9_lkhla_s8_ms_strip_kv": LKHLAConfig(
+        name="E9_lkhla_s8_ms_strip_kv", stem_stride=1, stage4_stride=1,
+        s2_mode="linear", s3_mode="softmax", s4_mode="softmax", large_k=11, multi_scale_kv=True,
+    ),
+    "E10_lkhla_s8_interleaved_3to1": LKHLAConfig(
+        name="E10_lkhla_s8_interleaved_3to1", stem_stride=1, stage4_stride=1,
+        s2_mode="linear", s3_mode="interleaved", s4_mode="interleaved", large_k=11,
+    ),
+    "E11_lkhla_lossless_stem_s3": LKHLAConfig(
+        name="E11_lkhla_lossless_stem_s3", stem_stride=2, stage3_stride=1, stage4_stride=2,
+        hf_stem=False, lossless_stem=True,
         s2_mode="linear", s3_mode="softmax", s4_mode="softmax", large_k=11,
     ),
 }
