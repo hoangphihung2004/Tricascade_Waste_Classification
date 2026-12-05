@@ -1,5 +1,5 @@
 """
-Unit tests verifying Step A TriCue-Stem variants (T0..T3).
+Unit tests verifying Step A Align96-TriCueStem variants (A0..A4).
 Run with: python proposed/tests/test_tricue_stem.py
 """
 
@@ -15,16 +15,16 @@ import torch
 from models import MODEL_REGISTRY, ImageModel
 
 
-def test_tricue_variants() -> None:
+def test_align96_tricue_variants() -> None:
     torch.manual_seed(42)
     x = torch.randn(2, 3, 124, 124)
 
     expected_variants = [
-        "T0_Baseline_CE",
-        "T0_Stride1_3x3",
-        "T1_Dual_Local_Max",
-        "T2_Dual_Local_Smooth",
-        "T3_TriCueStem",
+        "A0_Baseline_CE",
+        "A1_Align96_Local",
+        "A2_Align96_DualMax",
+        "A3_Align96_DualSmooth",
+        "A4_Align96_TriCueStem",
     ]
 
     for name in expected_variants:
@@ -33,9 +33,9 @@ def test_tricue_variants() -> None:
             y = model(x)["logits"]
         assert y.shape == (2, 36), f"{name}: unexpected shape {y.shape}"
         n_params = sum(p.numel() for p in model.parameters())
-        print(f"[PASS] {name:22s} | params={n_params:,} | stats={model.get_stem_stats()}")
+        print(f"[PASS] {name:24s} | params={n_params:,} | stats={model.get_stem_stats()}")
 
 
 if __name__ == "__main__":
-    test_tricue_variants()
-    print("All Step A TriCue-Stem checks PASSED!")
+    test_align96_tricue_variants()
+    print("All Step A Align96-TriCueStem checks PASSED!")
