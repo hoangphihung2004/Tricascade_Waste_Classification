@@ -26,6 +26,12 @@ class ArchVariantConfig:
     swin_window_size: int = 8       # Window size for MobileSwinBlock (4 or 8)
     use_bifpn: bool = False         # Lightweight Bi-Directional Feature Pyramid (s2, s3, s4)
     bifpn_channels: int = 96        # Compact pyramid width
+    use_lsconv_s2: bool = False     # LSNet "See Large 7x7, Focus Small Dynamic 3x3" at stage[2]
+    use_lsconv_s3: bool = False     # LSConv at stage[3]
+    use_lsconv_s4: bool = False     # LSConv at stage[4]
+    use_twin_grn: bool = False      # Twin (Feature + H/W Slice) Attention + GRN at s4
+    head_dim: int = 320             # 320 (default) or 512 (expanded Cosine hypersphere)
+    hybrid_gem: bool = False        # Stable 0.5*GAP + 0.5*GeM (p clamped to [1, 4])
     pgsa_head: bool = False         # Prototype-Guided Spatial Aggregation head
     pgsa_use_s3: bool = True        # Fuse s3 mid-level features into PGSA head (when not using BiFPN)
     pgsa_init_alpha: float = 0.25   # Initial blend between GAP and PGSA
@@ -423,22 +429,156 @@ class PGSAHead(nn.Module):
         return self.fc(z)
 
 
+class LSConvResidual(nn.Module):
+    """
+    "See Large, Focus Small" (LSConv, inspired by LSNet CVPR 2025) as a zero-init residual
+    wrapper that preserves 100% of pretrained backbone weights at epoch 0:
+      - See Large (LKP): 7x7 depthwise perception + lightweight bottleneck generates
+        spatially-adaptive 3x3 aggregation kernels W(i, j) per channel group.
+      - Focus Small (SKA): applies the context-generated 3x3 dynamic kernel onto each
+        spatial neighborhood via unfold + weighted sum.
+    """
+
+    def __init__(self, chs: int, lkp_k: int = 7, ska_k: int = 3, group_chs: int = 8) -> None:
+        super().__init__()
+        self.chs = int(chs)
+        self.ska_k = int(ska_k)
+        self.groups = max(1, chs // group_chs)
+        assert chs % self.groups == 0, f"chs={chs} must be divisible by groups={self.groups}"
+        self.c_per_g = chs // self.groups
+        mid = max(16, chs // 2)
+
+        # Large-Kernel Perception ("See Large")
+        self.lkp = nn.Sequential(
+            nn.Conv2d(chs, chs, kernel_size=lkp_k, stride=1, padding=lkp_k // 2, groups=chs, bias=False),
+            nn.BatchNorm2d(chs),
+            nn.Conv2d(chs, mid, kernel_size=1, bias=False),
+            nn.BatchNorm2d(mid),
+            nn.SiLU(inplace=True),
+            nn.Conv2d(mid, self.groups * (ska_k * ska_k), kernel_size=1, bias=True),
+        )
+        self.out_bn = nn.BatchNorm2d(chs)
+        self.gamma = nn.Parameter(torch.zeros(1, chs, 1, 1))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        B, C, H, W = x.shape
+        ks2 = self.ska_k * self.ska_k
+        # Generate spatially-varying small-kernel weights normalized over 3x3 neighborhood
+        w = self.lkp(x).view(B, self.groups, 1, ks2, H, W)
+        w = F.softmax(w, dim=3)
+        # Small-Kernel Aggregation ("Focus Small")
+        x_unf = F.unfold(x, kernel_size=self.ska_k, padding=self.ska_k // 2)
+        x_unf = x_unf.view(B, self.groups, self.c_per_g, ks2, H, W)
+        y = (x_unf * w).sum(dim=3).reshape(B, C, H, W)
+        return x + self.gamma * self.out_bn(y)
+
+
+class TwinSliceAttentionGRN(nn.Module):
+    """
+    Twin Attention (Feature-based Channel Attention + Spatial H/W Slice Attention, inspired by
+    CDM 2026) paired with Global Response Normalization (GRN) to prevent inter-channel feature
+    collapse across 36 imbalanced waste classes. Zero-init residual preserves pretrained weights.
+    """
+
+    def __init__(self, chs: int, reduction: int = 8) -> None:
+        super().__init__()
+        mid = max(16, chs // reduction)
+        # 1. Feature-based attention (channel)
+        self.feat_attn = nn.Sequential(
+            nn.Conv2d(chs, mid, kernel_size=1, bias=False),
+            nn.SiLU(inplace=True),
+            nn.Conv2d(mid, chs, kernel_size=1, bias=True),
+            nn.Sigmoid(),
+        )
+        # 2. Slice-based attention (horizontal + vertical spatial slices)
+        self.slice_h = nn.Sequential(
+            nn.Conv2d(chs, mid, kernel_size=1, bias=False),
+            nn.BatchNorm2d(mid),
+            nn.SiLU(inplace=True),
+            nn.Conv2d(mid, chs, kernel_size=1, bias=True),
+            nn.Sigmoid(),
+        )
+        self.slice_w = nn.Sequential(
+            nn.Conv2d(chs, mid, kernel_size=1, bias=False),
+            nn.BatchNorm2d(mid),
+            nn.SiLU(inplace=True),
+            nn.Conv2d(mid, chs, kernel_size=1, bias=True),
+            nn.Sigmoid(),
+        )
+        # 3. Global Response Normalization (GRN)
+        self.grn_gamma = nn.Parameter(torch.zeros(1, chs, 1, 1))
+        self.grn_beta = nn.Parameter(torch.zeros(1, chs, 1, 1))
+        self.res_gamma = nn.Parameter(torch.zeros(1, chs, 1, 1))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        # Feature-based attention
+        af = self.feat_attn(x.mean(dim=(2, 3), keepdim=True))
+        # Slice-based attention (H-slice and W-slice)
+        ah = self.slice_h(x.mean(dim=3, keepdim=True))
+        aw = self.slice_w(x.mean(dim=2, keepdim=True))
+        y = x * af * (0.5 * (ah + aw))
+        # GRN channel competition
+        gx = torch.norm(y, p=2, dim=(2, 3), keepdim=True)
+        nx = gx / (gx.mean(dim=1, keepdim=True) + 1e-6)
+        y = y + self.grn_gamma * (y * nx) + self.grn_beta
+        return x + self.res_gamma * y
+
+
+class CosineHybridGeMHead(nn.Module):
+    """
+    Cosine Classifier Head with optional Hybrid GAP + GeM Pooling (clamped p in [1, 4]
+    to prevent sharp-token overfitting while focusing on small waste foregrounds).
+    """
+
+    def __init__(
+        self,
+        in_chs: int = 320,
+        num_classes: int = 36,
+        scale: float = 16.0,
+        drop_rate: float = 0.1,
+        hybrid_gem: bool = True,
+    ) -> None:
+        super().__init__()
+        self.hybrid_gem = bool(hybrid_gem)
+        if self.hybrid_gem:
+            self.gem_p = nn.Parameter(torch.ones(1, in_chs, 1, 1) * 2.0)
+        else:
+            self.gem_p = None
+        self.drop = nn.Dropout(p=float(drop_rate)) if drop_rate > 0 else nn.Identity()
+        self.fc = NormedLinear(in_features=in_chs, out_features=num_classes, scale=scale)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        z_gap = x.mean(dim=(2, 3))
+        if self.hybrid_gem and self.gem_p is not None:
+            p = self.gem_p.clamp(1.0, 4.0)
+            x_pos = F.relu(x).clamp(min=1e-6)
+            z_gem = (x_pos.pow(p).mean(dim=(2, 3))).pow(1.0 / p.squeeze(-1).squeeze(-1))
+            z = 0.5 * z_gap + 0.5 * z_gem
+        else:
+            z = z_gap
+        z = self.drop(z)
+        return self.fc(z)
+
+
 class UnifiedMobileWrapper(nn.Module):
-    """Hook-free, deepcopy-safe wrapper supporting LiteBiFPNNeck and/or PGSAHead."""
+    """Hook-free, deepcopy-safe wrapper supporting LiteBiFPNNeck, TwinSliceAttentionGRN, and custom heads."""
 
     def __init__(
         self,
         backbone: nn.Module,
         bifpn: Optional[LiteBiFPNNeck] = None,
-        pgsa_head: Optional[PGSAHead] = None,
+        twin_grn: Optional[TwinSliceAttentionGRN] = None,
+        custom_head: Optional[nn.Module] = None,
+        is_pgsa: bool = False,
     ) -> None:
         super().__init__()
         self.backbone = backbone
         self.bifpn = bifpn
-        if pgsa_head is not None:
+        self.twin_grn = twin_grn
+        if custom_head is not None:
             self.backbone.head = nn.Identity()
-            self.head = pgsa_head
-            self._use_pgsa = True
+            self.head = custom_head
+            self._use_pgsa = bool(is_pgsa)
         else:
             self.head = backbone.head
             self.backbone.head = nn.Identity()
@@ -454,6 +594,8 @@ class UnifiedMobileWrapper(nn.Module):
         s4 = self.backbone.final_conv(s4_pre)
         if self.bifpn is not None:
             s4 = self.bifpn(s2, s3, s4_pre, s4)
+        if self.twin_grn is not None:
+            s4 = self.twin_grn(s4)
         if self._use_pgsa:
             return self.head(s4, s3)
         return self.head(s4)
@@ -512,12 +654,40 @@ def build_freqproto_mobilevit(cfg: ArchVariantConfig, pretrained: bool = True) -
                 freq_decoupled=cfg.freq_decoupled,
             )
 
-    # 4. Neck (LiteBiFPN) + Head (PGSA or Cosine GAP)
-    bifpn = LiteBiFPNNeck(fpn_chs=cfg.bifpn_channels, out_chs=320) if cfg.use_bifpn else None
+    # 3b. Optional "See Large, Focus Small" (LSConv) residual blocks at stages[2, 3, 4]
+    if cfg.use_lsconv_s2:
+        model.stages[2] = nn.Sequential(model.stages[2], LSConvResidual(chs=48, lkp_k=7, ska_k=3, group_chs=8))
+    if cfg.use_lsconv_s3:
+        model.stages[3] = nn.Sequential(model.stages[3], LSConvResidual(chs=64, lkp_k=7, ska_k=3, group_chs=8))
+    if cfg.use_lsconv_s4:
+        model.stages[4] = nn.Sequential(model.stages[4], LSConvResidual(chs=80, lkp_k=7, ska_k=3, group_chs=8))
+
+    # 3c. Optional expanded final_conv (320 -> 512) preserving pretrained 320 channels
+    head_dim = int(cfg.head_dim)
+    if head_dim != 320:
+        old_conv = model.final_conv.conv
+        old_bn = model.final_conv.bn
+        new_fc = nn.Sequential(
+            nn.Conv2d(old_conv.in_channels, head_dim, kernel_size=1, bias=False),
+            nn.BatchNorm2d(head_dim),
+            nn.SiLU(inplace=True),
+        )
+        with torch.no_grad():
+            n_copy = min(320, head_dim)
+            new_fc[0].weight[:n_copy].copy_(old_conv.weight[:n_copy])
+            new_fc[1].weight[:n_copy].copy_(old_bn.weight[:n_copy])
+            new_fc[1].bias[:n_copy].copy_(old_bn.bias[:n_copy])
+            new_fc[1].running_mean[:n_copy].copy_(old_bn.running_mean[:n_copy])
+            new_fc[1].running_var[:n_copy].copy_(old_bn.running_var[:n_copy])
+        model.final_conv = new_fc
+
+    # 4. Neck (LiteBiFPN + TwinSliceAttentionGRN) + Head (PGSA, Hybrid GeM, or Cosine GAP)
+    bifpn = LiteBiFPNNeck(fpn_chs=cfg.bifpn_channels, out_chs=head_dim) if cfg.use_bifpn else None
+    twin_grn = TwinSliceAttentionGRN(chs=head_dim, reduction=8) if cfg.use_twin_grn else None
 
     if cfg.pgsa_head:
         pgsa = PGSAHead(
-            in_chs=320,
+            in_chs=head_dim,
             num_classes=cfg.num_classes,
             scale=cfg.cosine_scale,
             drop_rate=cfg.drop_rate,
@@ -525,7 +695,17 @@ def build_freqproto_mobilevit(cfg: ArchVariantConfig, pretrained: bool = True) -
             use_s3=(cfg.pgsa_use_s3 and not cfg.use_bifpn),
             init_alpha=cfg.pgsa_init_alpha,
         )
-        return UnifiedMobileWrapper(model, bifpn=bifpn, pgsa_head=pgsa)
+        return UnifiedMobileWrapper(model, bifpn=bifpn, twin_grn=twin_grn, custom_head=pgsa, is_pgsa=True)
+
+    if cfg.hybrid_gem or head_dim != 320:
+        custom_head = CosineHybridGeMHead(
+            in_chs=head_dim,
+            num_classes=cfg.num_classes,
+            scale=cfg.cosine_scale,
+            drop_rate=cfg.drop_rate,
+            hybrid_gem=cfg.hybrid_gem,
+        )
+        return UnifiedMobileWrapper(model, bifpn=bifpn, twin_grn=twin_grn, custom_head=custom_head, is_pgsa=False)
 
     from models.cosine_head import replace_classifier_with_cosine_head
 
@@ -535,8 +715,8 @@ def build_freqproto_mobilevit(cfg: ArchVariantConfig, pretrained: bool = True) -
     if not replaced:
         raise RuntimeError(f"Failed to install Cosine head: {desc}")
 
-    if bifpn is not None:
-        return UnifiedMobileWrapper(model, bifpn=bifpn, pgsa_head=None)
+    if bifpn is not None or twin_grn is not None:
+        return UnifiedMobileWrapper(model, bifpn=bifpn, twin_grn=twin_grn, custom_head=None, is_pgsa=False)
     return model
 
 
@@ -607,5 +787,43 @@ PRESET_VARIANTS: Dict[str, ArchVariantConfig] = {
         name="B7_stride8_bifpn64_s8", stem_stride=1, stage4_stride=1,
         hf_stem=True, pad_aligned=True, dense_patch_s3=False, dense_patch_s4=False,
         use_bifpn=True, bifpn_channels=64,
+    ),
+    # === Wave 3: "See Large, Focus Small" (LSConv) + Twin-Slice-GRN + Cosine-512 + Hybrid GeM ===
+    "C0_s8_dense_s4": ArchVariantConfig(
+        name="C0_s8_dense_s4", stem_stride=1, stage4_stride=1,
+        hf_stem=True, pad_aligned=True, dense_patch_s3=False, dense_patch_s4=True,
+    ),
+    "C1_s8_lsconv_s34": ArchVariantConfig(
+        name="C1_s8_lsconv_s34", stem_stride=1, stage4_stride=1,
+        hf_stem=True, pad_aligned=True, use_lsconv_s3=True, use_lsconv_s4=True,
+    ),
+    "C2_s8_lsconv_all": ArchVariantConfig(
+        name="C2_s8_lsconv_all", stem_stride=1, stage4_stride=1,
+        hf_stem=True, pad_aligned=True, use_lsconv_s2=True, use_lsconv_s3=True, use_lsconv_s4=True,
+    ),
+    "C3_s16_lsconv_all": ArchVariantConfig(
+        name="C3_s16_lsconv_all", stem_stride=1, stage4_stride=2,
+        hf_stem=True, pad_aligned=True, dense_patch_s3=True, dense_patch_s4=True,
+        use_lsconv_s2=True, use_lsconv_s3=True, use_lsconv_s4=True,
+    ),
+    "C4_s8_lsconv_twin_grn": ArchVariantConfig(
+        name="C4_s8_lsconv_twin_grn", stem_stride=1, stage4_stride=1,
+        hf_stem=True, pad_aligned=True, use_lsconv_s3=True, use_lsconv_s4=True,
+        use_twin_grn=True,
+    ),
+    "C5_s8_lsconv_cos512_gem": ArchVariantConfig(
+        name="C5_s8_lsconv_cos512_gem", stem_stride=1, stage4_stride=1,
+        hf_stem=True, pad_aligned=True, use_lsconv_s3=True, use_lsconv_s4=True,
+        head_dim=512, hybrid_gem=True,
+    ),
+    "C6_s8_lsconv_160ep": ArchVariantConfig(
+        name="C6_s8_lsconv_160ep", stem_stride=1, stage4_stride=1,
+        hf_stem=True, pad_aligned=True, use_lsconv_s3=True, use_lsconv_s4=True,
+    ),
+    "C7_flagship_lsconv_twin_cos512_160ep": ArchVariantConfig(
+        name="C7_flagship_lsconv_twin_cos512_160ep", stem_stride=1, stage4_stride=1,
+        hf_stem=True, pad_aligned=True, dense_patch_s4=False,
+        use_lsconv_s3=True, use_lsconv_s4=True, use_twin_grn=True,
+        head_dim=512, hybrid_gem=True,
     ),
 }
