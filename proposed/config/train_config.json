@@ -13,7 +13,7 @@
   "delta": 0.0,
   "cache_mode": "ram",
   "model": {
-    "backbone": "S3_TriDownStem",
+    "backbone": "T3_TriCueStem",
     "pretrained": true,
     "num_classes": 36
   },

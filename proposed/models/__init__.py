@@ -1,24 +1,22 @@
 from .image_model import ImageModel
 from .mobilevit_variants import (
     MobileViTStemVariant,
-    S0_Baseline_CE,
-    S1_Stem_SPD,
-    S2_Stem_MaxPool,
-    S3_TriDownStem,
-    S4_Ref_Stage3S1,
-    S4_TriDown_Stage3S1,
+    T0_Baseline_CE,
+    T0_Stride1_3x3,
+    T1_Dual_Local_Max,
+    T2_Dual_Local_Smooth,
+    T3_TriCueStem,
 )
 from .mobilevit_xxs import MobileViTXXS
-from .tridown_stem import TriDownStem
+from .tricue_stem import TriCueStem
 
 MODEL_REGISTRY = {
     "MobileViTXXS": MobileViTXXS,
-    "S0_Baseline_CE": S0_Baseline_CE,
-    "S1_Stem_SPD": S1_Stem_SPD,
-    "S2_Stem_MaxPool": S2_Stem_MaxPool,
-    "S3_TriDownStem": S3_TriDownStem,
-    "S4_Ref_Stage3S1": S4_Ref_Stage3S1,
-    "S4_TriDown_Stage3S1": S4_TriDown_Stage3S1,
+    "T0_Baseline_CE": T0_Baseline_CE,
+    "T0_Stride1_3x3": T0_Stride1_3x3,
+    "T1_Dual_Local_Max": T1_Dual_Local_Max,
+    "T2_Dual_Local_Smooth": T2_Dual_Local_Smooth,
+    "T3_TriCueStem": T3_TriCueStem,
 }
 
 __all__ = [
@@ -26,11 +24,10 @@ __all__ = [
     "MODEL_REGISTRY",
     "MobileViTXXS",
     "MobileViTStemVariant",
-    "TriDownStem",
-    "S0_Baseline_CE",
-    "S1_Stem_SPD",
-    "S2_Stem_MaxPool",
-    "S3_TriDownStem",
-    "S4_Ref_Stage3S1",
-    "S4_TriDown_Stage3S1",
+    "TriCueStem",
+    "T0_Baseline_CE",
+    "T0_Stride1_3x3",
+    "T1_Dual_Local_Max",
+    "T2_Dual_Local_Smooth",
+    "T3_TriCueStem",
 ]
