@@ -590,23 +590,22 @@ PRESET_VARIANTS: Dict[str, ArchVariantConfig] = {
         name="B3_mobileswin_w8_bifpn_s16", stem_stride=1, stage4_stride=2,
         hf_stem=True, use_swin=True, swin_window_size=8, use_bifpn=True, bifpn_channels=96,
     ),
-    "B4_mobileswin_w8_bifpn_pgsa_s16": ArchVariantConfig(
-        name="B4_mobileswin_w8_bifpn_pgsa_s16", stem_stride=1, stage4_stride=2,
-        hf_stem=True, use_swin=True, swin_window_size=8, use_bifpn=True, bifpn_channels=96,
-        pgsa_head=True, pgsa_use_s3=False,
+    "B4_mobileswin_w8_s8": ArchVariantConfig(
+        name="B4_mobileswin_w8_s8", stem_stride=1, stage4_stride=1,
+        hf_stem=True, use_swin=True, swin_window_size=8,
     ),
-    "B5_mobileswin_w8_fd_bifpn_pgsa_s16": ArchVariantConfig(
-        name="B5_mobileswin_w8_fd_bifpn_pgsa_s16", stem_stride=1, stage4_stride=2,
-        hf_stem=True, use_swin=True, swin_window_size=8, freq_decoupled=True,
-        use_bifpn=True, bifpn_channels=96, pgsa_head=True, pgsa_use_s3=False,
+    "B5_dense_attn_bifpn_s16": ArchVariantConfig(
+        name="B5_dense_attn_bifpn_s16", stem_stride=1, stage4_stride=2,
+        hf_stem=True, pad_aligned=True, dense_patch_s3=True, dense_patch_s4=True,
+        use_bifpn=True, bifpn_channels=96,
     ),
     "B6_mobileswin_w8_bifpn_s8": ArchVariantConfig(
         name="B6_mobileswin_w8_bifpn_s8", stem_stride=1, stage4_stride=1,
         hf_stem=True, use_swin=True, swin_window_size=8, use_bifpn=True, bifpn_channels=96,
     ),
-    "B7_mobileswin_w8_bifpn_pgsa_s8_drw": ArchVariantConfig(
-        name="B7_mobileswin_w8_bifpn_pgsa_s8_drw", stem_stride=1, stage4_stride=1,
-        hf_stem=True, use_swin=True, swin_window_size=8, use_bifpn=True, bifpn_channels=96,
-        pgsa_head=True, pgsa_use_s3=False,
+    "B7_stride8_bifpn64_s8": ArchVariantConfig(
+        name="B7_stride8_bifpn64_s8", stem_stride=1, stage4_stride=1,
+        hf_stem=True, pad_aligned=True, dense_patch_s3=False, dense_patch_s4=False,
+        use_bifpn=True, bifpn_channels=64,
     ),
 }
