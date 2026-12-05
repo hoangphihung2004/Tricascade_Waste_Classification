@@ -441,20 +441,20 @@ LSGLA_PRESETS: Dict[str, LSGLAConfig] = {
         name="D3_lsgla_replace_s34_16x16", mode="replace", stem_stride=2, stage3_stride=1, stage4_stride=1,
         large_k=11, use_gla=True, use_focus=True, use_detail=True, hf_stem=True,
     ),
-    "D4_lsgla_hybrid_s34_16x16": LSGLAConfig(
-        name="D4_lsgla_hybrid_s34_16x16", mode="hybrid", stem_stride=2, stage3_stride=1, stage4_stride=1,
+    "D4_lsgla_hybrid_s3_16x16": LSGLAConfig(
+        name="D4_lsgla_hybrid_s3_16x16", mode="hybrid", stem_stride=2, stage3_stride=1, stage4_stride=2,
         large_k=11, use_gla=True, use_focus=True, use_detail=True, dense_patch_s34=False, hf_stem=True,
     ),
-    "D5_lsgla_hybrid_s34_k7": LSGLAConfig(
-        name="D5_lsgla_hybrid_s34_k7", mode="hybrid", stem_stride=2, stage3_stride=1, stage4_stride=1,
+    "D5_lsgla_hybrid_s3_k7": LSGLAConfig(
+        name="D5_lsgla_hybrid_s3_k7", mode="hybrid", stem_stride=2, stage3_stride=1, stage4_stride=2,
         large_k=7, use_gla=True, use_focus=True, use_detail=True, dense_patch_s34=False, hf_stem=True,
     ),
-    "D6_lsgla_plugin_s34_16x16": LSGLAConfig(
-        name="D6_lsgla_plugin_s34_16x16", mode="plugin_stage", stem_stride=2, stage3_stride=1, stage4_stride=1,
+    "D6_lsgla_plugin_s3_16x16": LSGLAConfig(
+        name="D6_lsgla_plugin_s3_16x16", mode="plugin_stage", stem_stride=2, stage3_stride=1, stage4_stride=2,
         large_k=11, use_gla=True, use_focus=True, use_detail=True, hf_stem=True,
     ),
-    "D7_base_s34_16x16_no_lsgla": LSGLAConfig(
-        name="D7_base_s34_16x16_no_lsgla", mode="none", stem_stride=2, stage3_stride=1, stage4_stride=1,
+    "D7_base_s3_16x16_no_lsgla": LSGLAConfig(
+        name="D7_base_s3_16x16_no_lsgla", mode="none", stem_stride=2, stage3_stride=1, stage4_stride=2,
         hf_stem=True,
     ),
 }
