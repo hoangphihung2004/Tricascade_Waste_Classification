@@ -25,6 +25,7 @@ from configs.schema import LossConfig, SchedulerConfig
 from engine.metrics import measure_student_complexity
 from losses.task_loss import WasteLDAMLoss, build_lr_scheduler, build_task_criterion
 from models.freqproto_mobilevit import PRESET_VARIANTS, build_freqproto_mobilevit
+from models.ls_gla import LSGLA_PRESETS, build_lsgla_mobilevit
 from utils.seed import seed_everything
 
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
@@ -157,8 +158,9 @@ def evaluate_model(model: nn.Module, loader: DataLoader, device: torch.device) -
 
 
 def main():
+    all_variants = list(PRESET_VARIANTS.keys()) + list(LSGLA_PRESETS.keys())
     p = argparse.ArgumentParser()
-    p.add_argument("--variant", required=True, choices=list(PRESET_VARIANTS.keys()))
+    p.add_argument("--variant", required=True, choices=all_variants)
     p.add_argument("--fold", type=int, default=0)
     p.add_argument("--epochs", type=int, default=100)
     p.add_argument("--batch-size", type=int, default=32)
@@ -205,10 +207,18 @@ def main():
     te_loader = DataLoader(te_ds, batch_size=64, shuffle=False, num_workers=4, pin_memory=True)
 
     # 2. Build model & measure exact complexity
-    cfg = PRESET_VARIANTS[args.variant]
-    model = build_freqproto_mobilevit(cfg, pretrained=True)
+    if args.variant in LSGLA_PRESETS:
+        cfg = LSGLA_PRESETS[args.variant]
+        model = build_lsgla_mobilevit(cfg, pretrained=True)
+        is_pgsa = False
+    else:
+        cfg = PRESET_VARIANTS[args.variant]
+        model = build_freqproto_mobilevit(cfg, pretrained=True)
+        is_pgsa = bool(cfg.pgsa_head)
     params_m, thop_gflops = measure_student_complexity(copy.deepcopy(model).cpu(), image_size=124)
-    logger.info(f"[{args.variant}] Params={params_m:.3f}M | thop_GFLOPs={thop_gflops:.4f}")
+    logger.info(
+        f"[{args.variant}] Params={params_m:.3f}M | thop_GMACs={thop_gflops:.4f} | GFLOPs_2x={2.0*thop_gflops:.4f}"
+    )
 
     model = model.to(device)
     ema_model = copy.deepcopy(model).to(device)
@@ -313,12 +323,15 @@ def main():
             )
 
     # 5. Final Test Evaluation on Best Checkpoint
-    best_model = build_freqproto_mobilevit(cfg, pretrained=False).to(device)
+    if args.variant in LSGLA_PRESETS:
+        best_model = build_lsgla_mobilevit(cfg, pretrained=False).to(device)
+    else:
+        best_model = build_freqproto_mobilevit(cfg, pretrained=False).to(device)
     best_model.load_state_dict(torch.load(out_dir / "best_model.pt", map_location=device, weights_only=True))
     test_metrics = evaluate_model(best_model, te_loader, device)
 
     extra_params = {}
-    if cfg.pgsa_head:
+    if is_pgsa:
         extra_params["pgsa_alpha"] = float(best_model.head.pgsa_alpha.clamp(0.0, 1.0).item())
         extra_params["pgsa_beta"] = float(best_model.head.beta.clamp(1.0, 20.0).item())
         extra_params["pgsa_tau"] = float(best_model.head.tau.clamp(0.1, 10.0).item())
