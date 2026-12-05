@@ -24,6 +24,7 @@ sys.path.insert(0, str(KD_ROOT))
 from configs.schema import LossConfig, SchedulerConfig
 from engine.metrics import measure_student_complexity
 from losses.task_loss import WasteLDAMLoss, build_lr_scheduler, build_task_criterion
+from models.csda import CSDA_PRESETS, build_csda_mobilevit
 from models.freqproto_mobilevit import PRESET_VARIANTS, build_freqproto_mobilevit
 from models.lk_hla import LKHLA_PRESETS, build_lkhla_mobilevit
 from models.ls_gla import LSGLA_PRESETS, build_lsgla_mobilevit
@@ -159,7 +160,7 @@ def evaluate_model(model: nn.Module, loader: DataLoader, device: torch.device) -
 
 
 def main():
-    all_variants = list(PRESET_VARIANTS.keys()) + list(LSGLA_PRESETS.keys()) + list(LKHLA_PRESETS.keys())
+    all_variants = list(PRESET_VARIANTS.keys()) + list(LSGLA_PRESETS.keys()) + list(LKHLA_PRESETS.keys()) + list(CSDA_PRESETS.keys())
     p = argparse.ArgumentParser()
     p.add_argument("--variant", required=True, choices=all_variants)
     p.add_argument("--fold", type=int, default=0)
@@ -208,7 +209,11 @@ def main():
     te_loader = DataLoader(te_ds, batch_size=64, shuffle=False, num_workers=4, pin_memory=True)
 
     # 2. Build model & measure exact complexity
-    if args.variant in LKHLA_PRESETS:
+    if args.variant in CSDA_PRESETS:
+        cfg = CSDA_PRESETS[args.variant]
+        model = build_csda_mobilevit(cfg, pretrained=True)
+        is_pgsa = False
+    elif args.variant in LKHLA_PRESETS:
         cfg = LKHLA_PRESETS[args.variant]
         model = build_lkhla_mobilevit(cfg, pretrained=True)
         is_pgsa = False
@@ -328,7 +333,9 @@ def main():
             )
 
     # 5. Final Test Evaluation on Best Checkpoint
-    if args.variant in LKHLA_PRESETS:
+    if args.variant in CSDA_PRESETS:
+        best_model = build_csda_mobilevit(cfg, pretrained=False).to(device)
+    elif args.variant in LKHLA_PRESETS:
         best_model = build_lkhla_mobilevit(cfg, pretrained=False).to(device)
     elif args.variant in LSGLA_PRESETS:
         best_model = build_lsgla_mobilevit(cfg, pretrained=False).to(device)
@@ -342,6 +349,18 @@ def main():
         extra_params["pgsa_alpha"] = float(best_model.head.pgsa_alpha.clamp(0.0, 1.0).item())
         extra_params["pgsa_beta"] = float(best_model.head.beta.clamp(1.0, 20.0).item())
         extra_params["pgsa_tau"] = float(best_model.head.tau.clamp(0.1, 10.0).item())
+    elif args.variant in CSDA_PRESETS:
+        lam_summary = {}
+        for st_idx in (2, 3, 4):
+            blk = best_model.stages[st_idx][1]
+            if hasattr(blk, "layers"):
+                vals = [
+                    round(float((0.5 * torch.tanh(l.diff_theta)).abs().mean().item()), 4)
+                    for l in blk.layers if l.diff_theta is not None
+                ]
+                if vals:
+                    lam_summary[f"s{st_idx}_abs_lam"] = vals
+        extra_params = lam_summary
 
     result = {
         "variant": args.variant,
