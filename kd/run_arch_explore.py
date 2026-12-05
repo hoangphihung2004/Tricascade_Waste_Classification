@@ -216,7 +216,6 @@ def main():
         param.requires_grad_(False)
 
     # 3. Loss, Optimizer, Scheduler
-    cls_counts = np.bincount(tr_labels, minlength=36).tolist()
     loss_cfg = LossConfig(
         type="ldam",
         use_cosine_head=True,
@@ -226,7 +225,7 @@ def main():
         drw_start_epoch=int(args.drw_start),
         drw_beta=0.999,
     )
-    criterion = build_task_criterion(loss_cfg, cls_num_list=cls_counts, device=device)
+    criterion = build_task_criterion(loss_cfg, train_labels=tr_labels, num_classes=36, device=device)
     optimizer = optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     sched_cfg = SchedulerConfig(
         type="onecycle",
@@ -236,9 +235,10 @@ def main():
         div_factor=25.0,
         final_div_factor=20.0,
     )
-    scheduler, step_per_batch = build_lr_scheduler(
-        optimizer, sched_cfg, epochs=args.epochs, steps_per_epoch=len(tr_loader), max_lr=args.lr
+    scheduler = build_lr_scheduler(
+        optimizer, sched_cfg, total_epochs=args.epochs, base_lr=args.lr, steps_per_epoch=len(tr_loader)
     )
+    step_per_batch = (sched_cfg.type == "onecycle")
 
     # 4. Training loop
     best_val_acc = -1.0
@@ -250,7 +250,7 @@ def main():
 
     for epoch in range(args.epochs):
         if isinstance(criterion, WasteLDAMLoss) and loss_cfg.use_drw:
-            criterion.update_epoch(epoch)
+            criterion.set_epoch(epoch)
 
         model.train()
         running_loss = 0.0
