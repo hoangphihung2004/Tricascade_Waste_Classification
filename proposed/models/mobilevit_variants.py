@@ -77,6 +77,7 @@ class MobileViTAlign96LSConv(nn.Module):
         rf: int = 7,
         use_ska: bool = True,
         stages: Sequence[int] = (2, 3, 4),
+        residual_init_gamma: float = 0.0,
         classes_num: int = 36,
         pretrained: bool = True,
     ) -> None:
@@ -100,6 +101,7 @@ class MobileViTAlign96LSConv(nn.Module):
             rf=rf,
             use_ska=use_ska,
             stages=stages,
+            residual_init_gamma=residual_init_gamma,
         )
 
     def get_name(self) -> str:
@@ -174,6 +176,7 @@ def _make_b1_factory(
     kernel_type: str,
     rf: int,
     use_ska: bool,
+    residual_init_gamma: float = 0.0,
 ) -> Callable[..., MobileViTAlign96LSConv]:
     model_name = preset_name.lower()
 
@@ -185,6 +188,7 @@ def _make_b1_factory(
             rf=rf,
             use_ska=use_ska,
             stages=(2, 3, 4),
+            residual_init_gamma=residual_init_gamma,
             classes_num=classes_num,
             pretrained=pretrained,
         )
@@ -195,11 +199,12 @@ def _make_b1_factory(
 
 def build_step_b1_registry() -> Dict[str, Callable[..., MobileViTAlign96LSConv]]:
     """
-    Build config-driven registry entries for all Step B1 (M2: LSConv) ablations:
+    Build config-driven registry entries for all Step B1 (M2: LSConv, Xavier init) ablations:
       - Placements:   LocalRes | LocalRep | PostBlk
       - Kernel forms: Sq (original KxK) | Strip (1xK + Kx1) | Dil (stacked dilated 3x3)
       - RFs:          5 | 7 | 9 | 11
       - SKA ablation: LKP_Sq | LKP_Strip | LKP_Dil (use_ska=False)
+      - BN init:      default B1_* (zero-init BN=0.0) & B1X_*_BN1 (standard BN=1.0)
     """
     placements = {
         "LocalRes": "local_residual",
@@ -222,6 +227,7 @@ def build_step_b1_registry() -> Dict[str, Callable[..., MobileViTAlign96LSConv]]
                     kernel_type=kernel_type,
                     rf=rf,
                     use_ska=True,
+                    residual_init_gamma=0.0,
                 )
                 lkp_key = f"B1_{pos_tag}_LKP_{k_tag}{rf}"
                 registry[lkp_key] = _make_b1_factory(
@@ -230,6 +236,34 @@ def build_step_b1_registry() -> Dict[str, Callable[..., MobileViTAlign96LSConv]]
                     kernel_type=kernel_type,
                     rf=rf,
                     use_ska=False,
+                    residual_init_gamma=0.0,
+                )
+                bn0_key = f"B1X_{pos_tag}_{k_tag}{rf}_BN0"
+                registry[bn0_key] = _make_b1_factory(
+                    preset_name=bn0_key,
+                    placement=placement,
+                    kernel_type=kernel_type,
+                    rf=rf,
+                    use_ska=True,
+                    residual_init_gamma=0.0,
+                )
+                bn1_key = f"B1X_{pos_tag}_{k_tag}{rf}_BN1"
+                registry[bn1_key] = _make_b1_factory(
+                    preset_name=bn1_key,
+                    placement=placement,
+                    kernel_type=kernel_type,
+                    rf=rf,
+                    use_ska=True,
+                    residual_init_gamma=1.0,
+                )
+                lkp_bn0_key = f"B1X_{pos_tag}_LKP_{k_tag}{rf}_BN0"
+                registry[lkp_bn0_key] = _make_b1_factory(
+                    preset_name=lkp_bn0_key,
+                    placement=placement,
+                    kernel_type=kernel_type,
+                    rf=rf,
+                    use_ska=False,
+                    residual_init_gamma=0.0,
                 )
     return registry
 

@@ -94,7 +94,7 @@ def _build_lkp_spatial(
     seq = nn.Sequential(*layers)
     for m in seq.modules():
         if isinstance(m, nn.Conv2d):
-            nn.init.kaiming_normal_(m.weight, mode="fan_out", nonlinearity="relu")
+            nn.init.xavier_uniform_(m.weight)
     return seq
 
 
@@ -121,7 +121,7 @@ class LSConv(nn.Module):
         group_chs: int = 8,
         use_ska: bool = True,
         residual: bool = True,
-        residual_init_gamma: float = 0.05,
+        residual_init_gamma: float = 0.0,
     ) -> None:
         super().__init__()
         self.channels = int(channels)
@@ -136,7 +136,7 @@ class LSConv(nn.Module):
             nn.BatchNorm2d(mid),
             nn.SiLU(inplace=True),
         )
-        nn.init.kaiming_normal_(self.lkp_in[0].weight, mode="fan_out", nonlinearity="relu")
+        nn.init.xavier_uniform_(self.lkp_in[0].weight)
 
         self.lkp_spatial = _build_lkp_spatial(mid, kernel_type=self.kernel_type, rf=self.rf)
 
@@ -148,7 +148,7 @@ class LSConv(nn.Module):
             self.c_per_g = self.channels // self.groups
 
             self.lkp_head = nn.Conv2d(mid, self.groups * 9, kernel_size=1, stride=1, padding=0, bias=True)
-            nn.init.kaiming_normal_(self.lkp_head.weight, mode="fan_out", nonlinearity="relu")
+            nn.init.xavier_uniform_(self.lkp_head.weight)
             with torch.no_grad():
                 self.lkp_head.bias.zero_()
                 if not self.residual:
@@ -162,7 +162,7 @@ class LSConv(nn.Module):
             self.lkp_head = None
             self.out_conv = nn.Conv2d(mid, self.channels, kernel_size=1, stride=1, padding=0, bias=False)
 
-        nn.init.kaiming_normal_(self.out_conv.weight, mode="fan_out", nonlinearity="relu")
+        nn.init.xavier_uniform_(self.out_conv.weight)
         self.out_bn = nn.BatchNorm2d(self.channels)
         with torch.no_grad():
             if self.residual:
@@ -204,7 +204,7 @@ def attach_lsconv_to_mobilevit(
     rf: int = 7,
     use_ska: bool = True,
     stages: Sequence[int] = (2, 3, 4),
-    residual_init_gamma: float = 0.05,
+    residual_init_gamma: float = 0.0,
 ) -> Dict[str, LSConv]:
     """
     Install LSConv into timm MobileViT-XXS stages[2, 3, 4] cleanly without altering
