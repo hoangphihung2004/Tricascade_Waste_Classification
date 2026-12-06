@@ -1,9 +1,10 @@
-from typing import Dict
+from typing import Callable, Dict, Sequence
 
 import timm
 import torch
 import torch.nn as nn
 
+from .lsconv import LSConv, attach_lsconv_to_mobilevit
 from .tricue_stem import Align96TriCueStem
 
 
@@ -60,6 +61,63 @@ class MobileViTStemVariant(nn.Module):
         return self.model(x)
 
 
+class MobileViTAlign96LSConv(nn.Module):
+    """
+    Step B1 Ablation wrapper (M2: Locked Stem #3 Align96-TriCue + LSConv 'See Large, Focus Small'):
+      - Stem:     Locked Align96-TriCue (Single-SiLU, 96x96 -> 48 -> 24 -> 12 -> 6)
+      - Stages:   LSConv attached to MobileViT stages[2, 3, 4] (NO Hybrid Linear Attention yet)
+      - Protocol: Exact Baseline CE (Linear head, CrossEntropyLoss, GFLOPs <= 0.51)
+    """
+
+    def __init__(
+        self,
+        model_name: str,
+        placement: str = "local_residual",
+        kernel_type: str = "square",
+        rf: int = 7,
+        use_ska: bool = True,
+        stages: Sequence[int] = (2, 3, 4),
+        classes_num: int = 36,
+        pretrained: bool = True,
+    ) -> None:
+        super().__init__()
+        self.model_name = model_name
+        self.placement = placement
+        self.kernel_type = kernel_type
+        self.rf = int(rf)
+        self.use_ska = bool(use_ska)
+
+        self.model = timm.create_model(
+            "mobilevit_xxs",
+            pretrained=pretrained,
+            num_classes=classes_num,
+        )
+        self.model.stem = Align96TriCueStem(self.model.stem, target_size=96, use_max=True, use_smooth=True)
+        self._lsconv_modules: Dict[str, LSConv] = attach_lsconv_to_mobilevit(
+            self.model,
+            placement=placement,
+            kernel_type=kernel_type,
+            rf=rf,
+            use_ska=use_ska,
+            stages=stages,
+        )
+
+    def get_name(self) -> str:
+        return self.model_name
+
+    def get_stem_stats(self) -> Dict[str, float]:
+        stats: Dict[str, float] = {}
+        if isinstance(self.model.stem, Align96TriCueStem):
+            stats.update(self.model.stem.get_stem_stats())
+        for tag, mod in self._lsconv_modules.items():
+            for k, v in mod.get_stats().items():
+                stats[f"lsconv_{tag}_{k}"] = v
+        return stats
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.model(x)
+
+
 class A0_Baseline_CE(MobileViTStemVariant):
     def __init__(self, classes_num: int = 36, pretrained: bool = True) -> None:
         super().__init__(
@@ -108,3 +166,72 @@ class A4_Align96_TriCueStem(MobileViTStemVariant):
             classes_num=classes_num,
             pretrained=pretrained,
         )
+
+
+def _make_b1_factory(
+    preset_name: str,
+    placement: str,
+    kernel_type: str,
+    rf: int,
+    use_ska: bool,
+) -> Callable[..., MobileViTAlign96LSConv]:
+    model_name = preset_name.lower()
+
+    def _builder(classes_num: int = 36, pretrained: bool = True) -> MobileViTAlign96LSConv:
+        return MobileViTAlign96LSConv(
+            model_name=model_name,
+            placement=placement,
+            kernel_type=kernel_type,
+            rf=rf,
+            use_ska=use_ska,
+            stages=(2, 3, 4),
+            classes_num=classes_num,
+            pretrained=pretrained,
+        )
+
+    _builder.__name__ = preset_name
+    return _builder
+
+
+def build_step_b1_registry() -> Dict[str, Callable[..., MobileViTAlign96LSConv]]:
+    """
+    Build config-driven registry entries for all Step B1 (M2: LSConv) ablations:
+      - Placements:   LocalRes | LocalRep | PostBlk
+      - Kernel forms: Sq (original KxK) | Strip (1xK + Kx1) | Dil (stacked dilated 3x3)
+      - RFs:          5 | 7 | 9 | 11
+      - SKA ablation: LKP_Sq | LKP_Strip | LKP_Dil (use_ska=False)
+    """
+    placements = {
+        "LocalRes": "local_residual",
+        "LocalRep": "local_replace",
+        "PostBlk": "post_block",
+    }
+    kernel_tags = {
+        "Sq": "square",
+        "Strip": "strip",
+        "Dil": "dilated3x3",
+    }
+    registry: Dict[str, Callable[..., MobileViTAlign96LSConv]] = {}
+    for pos_tag, placement in placements.items():
+        for k_tag, kernel_type in kernel_tags.items():
+            for rf in (5, 7, 9, 11):
+                full_key = f"B1_{pos_tag}_{k_tag}{rf}"
+                registry[full_key] = _make_b1_factory(
+                    preset_name=full_key,
+                    placement=placement,
+                    kernel_type=kernel_type,
+                    rf=rf,
+                    use_ska=True,
+                )
+                lkp_key = f"B1_{pos_tag}_LKP_{k_tag}{rf}"
+                registry[lkp_key] = _make_b1_factory(
+                    preset_name=lkp_key,
+                    placement=placement,
+                    kernel_type=kernel_type,
+                    rf=rf,
+                    use_ska=False,
+                )
+    return registry
+
+
+STEP_B1_REGISTRY = build_step_b1_registry()
