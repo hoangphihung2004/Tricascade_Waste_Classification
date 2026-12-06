@@ -27,7 +27,7 @@ class ModelConfig(BaseModel):
 
     backbone: str = Field(
         default="ConvNeXtTiny",
-        description="Backbone class name registered in baselines.main.MODEL_REGISTRY.",
+        description="Backbone class name registered in proposed.main.MODEL_REGISTRY.",
     )
     pretrained: bool = Field(
         default=True,
@@ -38,6 +38,38 @@ class ModelConfig(BaseModel):
         gt=1,
         description="Number of target waste classes (36).",
     )
+
+
+class LossConfig(BaseModel):
+    """Task loss and Cosine Head settings (defaults preserve Baseline CE behavior)."""
+
+    type: Literal["ce", "ldam"] = Field(default="ce")
+    use_cosine_head: bool = Field(default=False)
+    max_m: float = Field(default=0.5, ge=0.0)
+    scale: float = Field(default=16.0, gt=0.0)
+    use_drw: bool = Field(default=False)
+    drw_start_epoch: int = Field(default=5, ge=0)
+    drw_beta: float = Field(default=0.999, gt=0.0, lt=1.0)
+    label_smoothing: float = Field(default=0.0, ge=0.0, lt=1.0)
+
+
+class SchedulerConfig(BaseModel):
+    """LR schedule settings (defaults preserve constant LR behavior)."""
+
+    type: Literal["constant", "cosine", "onecycle"] = Field(default="constant")
+    warmup_epochs: int = Field(default=3, ge=0)
+    min_lr: float = Field(default=1e-6, ge=0.0)
+    pct_start: float = Field(default=0.05, gt=0.0, lt=1.0)
+    div_factor: float = Field(default=25.0, gt=0.0)
+    final_div_factor: float = Field(default=40.0, gt=0.0)
+
+
+class AugmentationConfig(BaseModel):
+    """Batch-level Mixup/CutMix settings (defaults disabled)."""
+
+    mixup_alpha: float = Field(default=0.0, ge=0.0)
+    cutmix_alpha: float = Field(default=0.0, ge=0.0)
+    mix_prob: float = Field(default=0.0, ge=0.0, le=1.0)
 
 
 class SplitterConfig(BaseModel):
@@ -153,6 +185,9 @@ class ImageTrainConfig(BaseModel):
     )
 
     model: ModelConfig = Field(default_factory=ModelConfig)
+    loss: LossConfig = Field(default_factory=LossConfig)
+    scheduler: SchedulerConfig = Field(default_factory=SchedulerConfig)
+    augmentation: AugmentationConfig = Field(default_factory=AugmentationConfig)
     dataset_splitter: SplitterConfig = Field(default_factory=SplitterConfig)
     image_features: ImageFeaturesConfig = Field(default_factory=ImageFeaturesConfig)
 

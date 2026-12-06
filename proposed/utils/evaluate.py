@@ -44,7 +44,10 @@ class ImageEvaluator:
                 outputs = self.model(images)
                 logits = outputs["logits"] if isinstance(outputs, dict) else outputs
                 if criterion is not None:
-                    loss_sum += float(criterion(logits, targets).item())
+                    if hasattr(criterion, "margins"):
+                        loss_sum += float(criterion(logits, targets, apply_margin=False).item())
+                    else:
+                        loss_sum += float(criterion(logits, targets).item())
                     num_batches += 1
 
                 probs = torch.softmax(logits, dim=1)

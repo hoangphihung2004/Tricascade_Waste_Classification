@@ -21,7 +21,7 @@ from config import ArtifactUploadConfig, TrainConfig
 from dataset import CLASS_NAMES, SharedRAMImageCache, WasteImageDataLoader
 from models import MODEL_REGISTRY, ImageModel
 from tasks import ImageTrainer
-from utils import upload_artifact_if_enabled
+from utils import replace_classifier_with_cosine_head, upload_artifact_if_enabled
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
@@ -105,6 +105,14 @@ def run_single_fold_training(
     # Re-seed right before backbone construction so classifier head weight init is identical across runs
     seed_everything(fold_seed)
     backbone = build_backbone(config)
+    if config.loss.use_cosine_head:
+        replaced, desc = replace_classifier_with_cosine_head(
+            backbone,
+            num_classes=config.model.num_classes,
+            scale=config.loss.scale,
+        )
+        if not replaced:
+            raise RuntimeError(f"Failed to install Cosine head on backbone '{config.model.backbone}': {desc}")
     model = ImageModel(backbone=backbone).to(device)
     model_name = model.get_name()
 

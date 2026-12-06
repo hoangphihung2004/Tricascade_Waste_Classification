@@ -2,20 +2,43 @@
   "seed": 42,
   "epochs": 100,
   "batch_size": 32,
-  "dataloader_workers": -1,
+  "dataloader_workers": 4,
   "prefetch_factor": null,
-  "learning_rate": 1e-4,
+  "learning_rate": 8e-4,
   "weight_decay": 1e-4,
   "ckpt_dir": "checkpoint/",
-  "monitor": "loss",
-  "early_stopping": true,
+  "monitor": "accuracy",
+  "early_stopping": false,
   "patience": 15,
   "delta": 0.0,
   "cache_mode": "ram",
   "model": {
-    "backbone": "LSSANA_M4_Full_AR",
+    "backbone": "J1_HybridTopK_Sum",
     "pretrained": true,
     "num_classes": 36
+  },
+  "loss": {
+    "type": "ldam",
+    "use_cosine_head": true,
+    "max_m": 0.5,
+    "scale": 16.0,
+    "use_drw": false,
+    "drw_start_epoch": 5,
+    "drw_beta": 0.999,
+    "label_smoothing": 0.0
+  },
+  "scheduler": {
+    "type": "onecycle",
+    "warmup_epochs": 3,
+    "min_lr": 1e-6,
+    "pct_start": 0.05,
+    "div_factor": 25.0,
+    "final_div_factor": 40.0
+  },
+  "augmentation": {
+    "mixup_alpha": 0.2,
+    "cutmix_alpha": 1.0,
+    "mix_prob": 0.5
   },
   "dataset_splitter": {
     "dataset_path": "/marimo/Tricascade_Waste_Dataset",

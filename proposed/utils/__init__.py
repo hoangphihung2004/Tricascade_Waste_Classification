@@ -20,14 +20,28 @@ __all__ = [
 try:
     from .evaluate import ImageEvaluator
     from .inference_timer import InferenceTimer, profile_model_complexity
-    from .losses import WasteCELoss
+    from .losses import (
+        NormedLinear,
+        WasteCELoss,
+        WasteLDAMLoss,
+        apply_mixup_cutmix,
+        build_lr_scheduler,
+        build_task_criterion,
+        replace_classifier_with_cosine_head,
+    )
 
     __all__.extend(
         [
             "ImageEvaluator",
             "InferenceTimer",
             "profile_model_complexity",
+            "NormedLinear",
             "WasteCELoss",
+            "WasteLDAMLoss",
+            "apply_mixup_cutmix",
+            "build_lr_scheduler",
+            "build_task_criterion",
+            "replace_classifier_with_cosine_head",
         ]
     )
 except ImportError:

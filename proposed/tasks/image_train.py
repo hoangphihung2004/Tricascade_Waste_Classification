@@ -21,6 +21,9 @@ from utils import (
     ImageEvaluator,
     InferenceTimer,
     WasteCELoss,
+    apply_mixup_cutmix,
+    build_lr_scheduler,
+    build_task_criterion,
     profile_model_complexity,
 )
 
@@ -73,12 +76,30 @@ class ImageTrainer:
         os.makedirs(self.ckpt_dir, exist_ok=True)
         self._backup_configs_and_splits(train_config_path)
 
-        self.criterion = WasteCELoss()
+        train_labels = []
+        ds = getattr(self.train_loader, "dataset", None)
+        if ds is not None and hasattr(ds, "rows"):
+            train_labels = [int(r["label"] if "label" in r else r["class_id"]) for r in ds.rows]
+
+        self.criterion = build_task_criterion(
+            loss_cfg=config.loss,
+            train_labels=train_labels,
+            num_classes=self.num_classes,
+            device=self.device,
+        )
         self.optimizer = optimizer or optim.AdamW(
             self.model.parameters(),
             lr=config.learning_rate,
             weight_decay=config.weight_decay,
         )
+        self.scheduler = build_lr_scheduler(
+            optimizer=self.optimizer,
+            scheduler_cfg=config.scheduler,
+            total_epochs=config.epochs,
+            base_lr=config.learning_rate,
+            steps_per_epoch=max(1, len(self.train_loader)),
+        )
+        self._step_sched_per_batch = config.scheduler.type == "onecycle"
 
         self.evaluator = ImageEvaluator(
             model=self.model,
@@ -138,23 +159,39 @@ class ImageTrainer:
 
     def _train_one_epoch(self, epoch: int) -> Dict[str, float]:
         self.model.train()
+        if hasattr(self.criterion, "set_epoch"):
+            self.criterion.set_epoch(epoch - 1)
         loss_sum = 0.0
         num_batches = 0
         all_probs = []
         all_targets = []
 
+        aug_cfg = self.config.augmentation
         pbar = tqdm(self.train_loader, desc=f"Epoch {epoch}/{self.config.epochs} [Train]", leave=False)
         for batch in pbar:
             images = batch["image"].to(self.device, non_blocking=True)
             targets = batch["target"].to(self.device, non_blocking=True).long()
 
+            mixed_images, targets_a, targets_b, lam = apply_mixup_cutmix(
+                images,
+                targets,
+                mixup_alpha=aug_cfg.mixup_alpha,
+                cutmix_alpha=aug_cfg.cutmix_alpha,
+                mix_prob=aug_cfg.mix_prob,
+            )
+
             self.optimizer.zero_grad(set_to_none=True)
-            outputs = self.model(images)
+            outputs = self.model(mixed_images)
             logits = outputs["logits"] if isinstance(outputs, dict) else outputs
-            loss = self.criterion(logits, targets)
+            if targets_b is not None and lam < 1.0:
+                loss = self.criterion(logits, targets_a, targets_b=targets_b, lam=lam)
+            else:
+                loss = self.criterion(logits, targets_a)
 
             loss.backward()
             self.optimizer.step()
+            if self.scheduler is not None and self._step_sched_per_batch:
+                self.scheduler.step()
 
             loss_val = float(loss.item())
             loss_sum += loss_val
@@ -166,6 +203,9 @@ class ImageTrainer:
                 all_targets.append(targets.detach().cpu().numpy())
 
             pbar.set_postfix(loss=f"{loss_val:.4f}")
+
+        if self.scheduler is not None and not self._step_sched_per_batch:
+            self.scheduler.step()
 
         avg_loss = loss_sum / max(1, num_batches)
         y_prob = np.concatenate(all_probs, axis=0)

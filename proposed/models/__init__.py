@@ -1,3 +1,9 @@
+from .endstage_topk import (
+    JOURNAL_TOPK_REGISTRY,
+    EndStageTopKFusionHead,
+    HybridStageTopKSelector,
+    MobileViTEndStageTopK,
+)
 from .image_model import ImageModel
 from .ls_sana import LSSANABlock, attach_lssana_to_mobilevit
 from .lsconv import LSConv, attach_lsconv_to_mobilevit
@@ -25,6 +31,7 @@ MODEL_REGISTRY = {
     "A4_Align96_TriCueStem": A4_Align96_TriCueStem,
     **STEP_B1_REGISTRY,
     **LS_SANA_REGISTRY,
+    **JOURNAL_TOPK_REGISTRY,
 }
 
 __all__ = [
@@ -32,6 +39,10 @@ __all__ = [
     "MODEL_REGISTRY",
     "STEP_B1_REGISTRY",
     "LS_SANA_REGISTRY",
+    "JOURNAL_TOPK_REGISTRY",
+    "EndStageTopKFusionHead",
+    "HybridStageTopKSelector",
+    "MobileViTEndStageTopK",
     "MobileViTXXS",
     "MobileViTStemVariant",
     "MobileViTAlign96LSConv",
