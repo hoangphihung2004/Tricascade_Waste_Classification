@@ -399,8 +399,8 @@ class MobileViTEndStageTopK(nn.Module):
 
     def get_stem_stats(self) -> Dict[str, float]:
         stats: Dict[str, float] = {}
-        if hasattr(self.backbone.stem, "get_branch_stats"):
-            stats.update(self.backbone.stem.get_branch_stats())
+        if hasattr(self.backbone.stem, "get_stem_stats"):
+            stats.update(self.backbone.stem.get_stem_stats())
         if self.fusion_head is not None:
             stats.update(self.fusion_head.get_stats())
         return stats
@@ -414,10 +414,10 @@ class MobileViTEndStageTopK(nn.Module):
         f4 = self.backbone.stages[4](f3)  # End of Stage 4 (B, 80, H4, W4)
         x_final = self.backbone.final_conv(f4)  # (B, 320, H4, W4)
 
-        z_gap = self.backbone.head.global_pool(x_final)
+        # Call timm head with head.fc = Identity() so pooling/dropout/flatten stay 100% version-proof
+        z_gap = self.backbone.head(x_final)
         if z_gap.ndim > 2:
             z_gap = z_gap.flatten(1)
-        z_gap = self.backbone.head.drop(z_gap)
 
         if self.fusion_head is not None:
             z_final = self.fusion_head([f2, f3, f4], z_gap)
