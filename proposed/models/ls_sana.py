@@ -235,7 +235,7 @@ class GLUMBConvUpdate(nn.Module):
         self.conv_point = nn.Conv2d(hidden, self.channels, kernel_size=1, bias=False)
         nn.init.xavier_uniform_(self.conv_point.weight)
 
-        self.act = nn.SiLU(inplace=True)
+        self.act = nn.SiLU(inplace=False)
         self.bn = nn.BatchNorm2d(self.channels)
         with torch.no_grad():
             self.bn.weight.fill_(float(init_gamma))
