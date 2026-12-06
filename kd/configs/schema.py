@@ -10,7 +10,7 @@ VALID_CACHE_MODES = ("ram", "disk", "none")
 
 
 class StudentConfig(BaseModel):
-    backbone: Literal["MobileViTXXS"] = "MobileViTXXS"
+    backbone: Literal["MobileViTXXS", "MobileNetV2"] = "MobileViTXXS"
     pretrained: bool = True
     num_classes: int = 36
     image_size: int = 124

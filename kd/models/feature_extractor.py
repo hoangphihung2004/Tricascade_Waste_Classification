@@ -4,6 +4,7 @@ from typing import Dict, Optional
 import timm
 import torch
 import torch.nn as nn
+from torchvision.models import MobileNet_V2_Weights, mobilenet_v2
 
 from configs.schema import LossConfig, StudentConfig
 from models.cosine_head import NormedLinear, replace_classifier_with_cosine_head
@@ -19,6 +20,11 @@ MAMBAOUT_TINY_SPEC = {
 MOBILEVIT_XXS_SPEC = {
     "stage_channels": {"s1": 24, "s2": 48, "s3": 64, "s4": 320},
     "pre_logits_dim": 320,
+}
+
+MOBILENET_V2_SPEC = {
+    "stage_channels": {"s1": 24, "s2": 32, "s3": 96, "s4": 1280},
+    "pre_logits_dim": 1280,
 }
 
 
@@ -78,6 +84,15 @@ class KDModelExtractor(nn.Module):
                 "s3": model.stages[3],
                 "s4": model.final_conv,
             }
+        elif backbone_type == "MobileNetV2":
+            self.stage_channels = dict(MOBILENET_V2_SPEC["stage_channels"])
+            self.pre_logits_dim = int(MOBILENET_V2_SPEC["pre_logits_dim"])
+            stage_modules = {
+                "s1": model.features[3],
+                "s2": model.features[6],
+                "s3": model.features[13],
+                "s4": model.features[18],
+            }
         else:
             raise ValueError(f"Unsupported backbone_type='{backbone_type}'")
 
@@ -122,20 +137,25 @@ class KDModelExtractor(nn.Module):
 
 
 def build_student_extractor(student_cfg: StudentConfig, loss_cfg: LossConfig) -> KDModelExtractor:
-    if student_cfg.backbone != "MobileViTXXS":
+    if student_cfg.backbone == "MobileViTXXS":
+        raw_model = timm.create_model(
+            "mobilevit_xxs",
+            pretrained=student_cfg.pretrained,
+            num_classes=student_cfg.num_classes,
+        )
+        if student_cfg.stem_stride == 1:
+            raw_model.stem.conv.stride = (1, 1)
+            logger.info(
+                "Student MobileViTXXS: set stem.conv.stride=(1, 1) "
+                "(Stride-16 spatial preservation: s4=8x8 on 124x124, 0.96M params)."
+            )
+    elif student_cfg.backbone == "MobileNetV2":
+        weights = MobileNet_V2_Weights.DEFAULT if student_cfg.pretrained else None
+        raw_model = mobilenet_v2(weights=weights)
+        raw_model.classifier[1] = nn.Linear(raw_model.classifier[1].in_features, student_cfg.num_classes)
+    else:
         raise ValueError(f"Unsupported student backbone: {student_cfg.backbone}")
 
-    raw_model = timm.create_model(
-        "mobilevit_xxs",
-        pretrained=student_cfg.pretrained,
-        num_classes=student_cfg.num_classes,
-    )
-    if student_cfg.stem_stride == 1:
-        raw_model.stem.conv.stride = (1, 1)
-        logger.info(
-            "Student MobileViTXXS: set stem.conv.stride=(1, 1) "
-            "(Stride-16 spatial preservation: s4=8x8 on 124x124, 0.96M params)."
-        )
     if loss_cfg.use_cosine_head:
         replaced, desc = replace_classifier_with_cosine_head(
             raw_model,
@@ -145,4 +165,4 @@ def build_student_extractor(student_cfg: StudentConfig, loss_cfg: LossConfig) ->
         if not replaced:
             raise RuntimeError(f"Failed to install Cosine head on Student: {desc}")
 
-    return KDModelExtractor(raw_model, backbone_type="MobileViTXXS", num_classes=student_cfg.num_classes)
+    return KDModelExtractor(raw_model, backbone_type=student_cfg.backbone, num_classes=student_cfg.num_classes)
