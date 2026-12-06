@@ -11,11 +11,11 @@ class MobileViTStemVariant(nn.Module):
     """
     Step A Ablation wrapper for MobileViT-XXS (124x124, GFLOPs <= 0.51) on exact Baseline CE,
     modifying ONLY the input stem (stages[0..4] & head 100% untouched):
-      - A0_Baseline_CE:         Original Conv 3x3 (s=2) -> 62x62 (~0.163 GFLOPs)
-      - A1_Align96_Local:       1-path Local 3x3 -> AvgPool(96)  (~0.40 GFLOPs)
-      - A2_Align96_DualMax:     2-path Local + MaxPool(96)->1x1  (~0.41 GFLOPs)
-      - A3_Align96_DualSmooth:  2-path Local + AvgPool(96)->3x3  (~0.41 GFLOPs)
-      - A4_Align96_TriCueStem:  3-path Align96-TriCueStem        (~0.42 GFLOPs < 0.51)
+      - A0_Baseline_CE:         Original Conv 3x3 (s=2) -> 62x62 (0.1635 GFLOPs)
+      - A1_Align96_Local:       1-path Local 3x3 -> AvgPool(96)  (0.3786 GFLOPs)
+      - A2_Align96_DualMax:     2-path Local + MaxPool(96)->1x1  (0.3921 GFLOPs)
+      - A3_Align96_DualSmooth:  2-path Local + AvgPool(96)->3x3  (0.3993 GFLOPs)
+      - A4_Align96_TriCueStem:  3-path Align96-TriCue (Single-SiLU, 0.4061 GFLOPs < 0.51)
     """
 
     def __init__(
