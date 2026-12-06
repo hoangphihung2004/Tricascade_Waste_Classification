@@ -274,7 +274,7 @@ class BiLevelFPNPartTopKHead(nn.Module):
             [_xavier_linear(gap_dim, num_parts * fpn_dim, bias=False) for _ in stage_dims]
         )
         self.contrast_scorers = nn.ModuleList(
-            [_xavier_linear(fpn_dim, num_parts, bias=True) for _ in stage_dims]
+            [_xavier_linear(fpn_dim, num_parts, bias=False) for _ in stage_dims]
         )
         self.part_stage_embs = nn.Parameter(torch.zeros(len(stage_dims) * num_parts, fpn_dim))
         nn.init.normal_(self.part_stage_embs, std=0.02)
@@ -378,7 +378,7 @@ class HybridStageTopKSelector(nn.Module):
         self.contrast_norm = nn.LayerNorm(stage_dim)
         self.gap_norm = nn.LayerNorm(gap_dim)
         self.query_proj = _xavier_linear(gap_dim, stage_dim, bias=False)
-        self.contrast_scorer = _xavier_linear(stage_dim, 1, bias=True)
+        self.contrast_scorer = _xavier_linear(stage_dim, 1, bias=False)
 
     def forward(
         self,
