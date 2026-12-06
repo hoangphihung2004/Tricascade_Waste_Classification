@@ -13,7 +13,7 @@
   "delta": 0.0,
   "cache_mode": "ram",
   "model": {
-    "backbone": "MambaOutTiny",
+    "backbone": "MobileNetV2",
     "pretrained": true,
     "num_classes": 36
   },
@@ -24,11 +24,11 @@
     "split_strategy": "stratified",
     "num_folds": 10,
     "val_ratio_of_dev": 0.1111111111111111,
-    "selected_folds": null,
+    "selected_folds": [0],
     "use_existing_splits": true,
     "save_results": true
   },
   "image_features": {
-    "image_size": 224
+    "image_size": 124
   }
 }
