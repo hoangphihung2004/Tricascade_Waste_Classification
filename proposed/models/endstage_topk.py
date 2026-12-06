@@ -41,6 +41,311 @@ def _xavier_linear(in_features: int, out_features: int, bias: bool = True) -> nn
     return layer
 
 
+def _xavier_conv2d(
+    in_ch: int,
+    out_ch: int,
+    kernel_size: int = 1,
+    stride: int = 1,
+    padding: int = 0,
+    dilation: int = 1,
+    groups: int = 1,
+    bias: bool = False,
+) -> nn.Conv2d:
+    conv = nn.Conv2d(
+        in_ch, out_ch, kernel_size=kernel_size, stride=stride,
+        padding=padding, dilation=dilation, groups=groups, bias=bias,
+    )
+    nn.init.xavier_uniform_(conv.weight)
+    if bias and conv.bias is not None:
+        nn.init.zeros_(conv.bias)
+    return conv
+
+
+class StageContextRefiner2D(nn.Module):
+    """
+    2D Multi-Scale DWConv (d=1 + d=2) + Squeeze-Excitation side-path refiner applied
+    ONLY to the branched end-of-stage feature map before Top-K token selection.
+    Zero modification to the pretrained backbone path.
+    """
+
+    def __init__(self, channels: int, se_ratio: int = 4) -> None:
+        super().__init__()
+        self.dw1 = _xavier_conv2d(channels, channels, kernel_size=3, padding=1, groups=channels, bias=False)
+        self.dw2 = _xavier_conv2d(channels, channels, kernel_size=3, padding=2, dilation=2, groups=channels, bias=False)
+        self.bn1 = nn.BatchNorm2d(channels)
+        self.act = nn.SiLU(inplace=False)
+        self.pw = _xavier_conv2d(channels, channels, kernel_size=1, bias=False)
+        self.bn2 = nn.BatchNorm2d(channels)
+        mid = max(16, channels // se_ratio)
+        self.se = nn.Sequential(
+            _xavier_linear(channels, mid),
+            nn.SiLU(inplace=False),
+            _xavier_linear(mid, channels),
+            nn.Sigmoid(),
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        h = self.act(self.bn1(self.dw1(x) + self.dw2(x)))
+        h = self.bn2(self.pw(h))
+        w = self.se(h.mean(dim=(-2, -1))).unsqueeze(-1).unsqueeze(-1)
+        return x + h * w
+
+
+class TransformerEncoderBlock(nn.Module):
+    """Pre-LN Multi-Head Self-Attention + GELU FFN for cross-scale Top-K token interaction."""
+
+    def __init__(self, dim: int, num_heads: int = 6, mlp_ratio: float = 2.5, drop: float = 0.1) -> None:
+        super().__init__()
+        assert dim % num_heads == 0
+        self.dim = dim
+        self.num_heads = num_heads
+        self.head_dim = dim // num_heads
+
+        self.norm1 = nn.LayerNorm(dim)
+        self.qkv = _xavier_linear(dim, dim * 3, bias=False)
+        self.proj = _xavier_linear(dim, dim)
+        self.drop = nn.Dropout(drop)
+
+        hidden = int(dim * mlp_ratio)
+        self.norm2 = nn.LayerNorm(dim)
+        self.mlp = nn.Sequential(
+            _xavier_linear(dim, hidden),
+            nn.GELU(),
+            nn.Dropout(drop),
+            _xavier_linear(hidden, dim),
+            nn.Dropout(drop),
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        bsz, n, d = x.shape
+        h = self.norm1(x)
+        qkv = self.qkv(h).reshape(bsz, n, 3, self.num_heads, self.head_dim).permute(2, 0, 3, 1, 4)
+        q, k, v = qkv[0], qkv[1], qkv[2]
+        attn = torch.softmax(torch.matmul(q, k.transpose(-2, -1)) * (self.head_dim ** -0.5), dim=-1)
+        attn = self.drop(attn)
+        out = torch.matmul(attn, v).transpose(1, 2).reshape(bsz, n, d)
+        x = x + self.drop(self.proj(out))
+        x = x + self.mlp(self.norm2(x))
+        return x
+
+
+class MultiScaleTokenTransformerHead(nn.Module):
+    """
+    J6 (High-Capacity #1):
+      1. Runs 2D Multi-Scale DW+SE Refiner on branched end-of-stage maps (Stages 2, 3, 4).
+      2. Selects Top-K tokens per stage with Hybrid Guided Selector + 2D normalized (x,y) coord embeddings.
+      3. Runs a 2-layer Cross-Scale Self-Attention Transformer (d=192, 6 heads) across all selected tokens.
+      4. Query-guided 6-head Cross-Attention Readout (Q = z_gap 320) -> zero-init residual SUM into 320.
+    """
+
+    def __init__(
+        self,
+        stage_dims: Tuple[int, int, int] = STAGE_DIMS,
+        gap_dim: int = GAP_DIM,
+        keep_ratio: float = 0.15,
+        local_peak_beta: float = 0.25,
+        embed_dim: int = 192,
+        num_heads: int = 6,
+        num_layers: int = 2,
+    ) -> None:
+        super().__init__()
+        self.out_dim = gap_dim
+        self.embed_dim = int(embed_dim)
+        self.num_heads = int(num_heads)
+        self.head_dim = embed_dim // num_heads
+
+        self.refiners = nn.ModuleList([StageContextRefiner2D(c_s) for c_s in stage_dims])
+        self.selectors = nn.ModuleList(
+            [
+                HybridStageTopKSelector(
+                    stage_dim=c_s, gap_dim=gap_dim,
+                    keep_ratio=keep_ratio, local_peak_beta=local_peak_beta,
+                )
+                for c_s in stage_dims
+            ]
+        )
+        self.tok_projs = nn.ModuleList(
+            [nn.Sequential(_xavier_linear(c_s, embed_dim), nn.LayerNorm(embed_dim)) for c_s in stage_dims]
+        )
+        self.coord_mlp = nn.Sequential(
+            _xavier_linear(2, embed_dim // 2),
+            nn.SiLU(inplace=False),
+            _xavier_linear(embed_dim // 2, embed_dim),
+        )
+        self.stage_embs = nn.Parameter(torch.zeros(len(stage_dims), 1, 1, embed_dim))
+        nn.init.normal_(self.stage_embs, std=0.02)
+
+        self.blocks = nn.ModuleList(
+            [TransformerEncoderBlock(embed_dim, num_heads=num_heads, mlp_ratio=2.5, drop=0.1) for _ in range(num_layers)]
+        )
+        self.mem_norm = nn.LayerNorm(embed_dim)
+        self.q_proj = nn.Sequential(nn.LayerNorm(gap_dim), _xavier_linear(gap_dim, embed_dim, bias=False))
+        self.k_proj = _xavier_linear(embed_dim, embed_dim, bias=False)
+        self.v_proj = _xavier_linear(embed_dim, embed_dim, bias=False)
+        self.out_proj = nn.Sequential(_xavier_linear(embed_dim, gap_dim), nn.LayerNorm(gap_dim))
+        self.gamma = nn.Parameter(torch.zeros(1))
+
+    @staticmethod
+    def _gather_coords(top_idx: torch.Tensor, h: int, w: int) -> torch.Tensor:
+        ys = (top_idx // w).float() / max(1, h - 1) * 2.0 - 1.0
+        xs = (top_idx % w).float() / max(1, w - 1) * 2.0 - 1.0
+        return torch.stack([xs, ys], dim=-1)  # (B, K, 2)
+
+    def forward(self, stage_feats: List[torch.Tensor], z_gap: torch.Tensor) -> torch.Tensor:
+        tok_seqs = []
+        for idx, (refiner, sel, proj, feat) in enumerate(zip(self.refiners, self.selectors, self.tok_projs, stage_feats)):
+            refined = refiner(feat)
+            _, _, h, w = refined.shape
+            s = sel(refined, z_gap)
+            coords = self._gather_coords(s["top_idx"], h, w)  # (B, K, 2)
+            gate = torch.sigmoid(s["top_scores"]).unsqueeze(-1)  # (B, K, 1)
+            t_s = proj(s["top_tokens"]) * gate + self.coord_mlp(coords) + self.stage_embs[idx]
+            tok_seqs.append(t_s)
+
+        mem = torch.cat(tok_seqs, dim=1)  # (B, K_all, embed_dim)
+        for blk in self.blocks:
+            mem = blk(mem)
+        mem = self.mem_norm(mem)
+
+        bsz, k_all, d = mem.shape
+        q = self.q_proj(z_gap).view(bsz, 1, self.num_heads, self.head_dim).transpose(1, 2)
+        k = self.k_proj(mem).view(bsz, k_all, self.num_heads, self.head_dim).transpose(1, 2)
+        v = self.v_proj(mem).view(bsz, k_all, self.num_heads, self.head_dim).transpose(1, 2)
+        attn = torch.softmax(torch.matmul(q, k.transpose(-2, -1)) * (self.head_dim ** -0.5), dim=-1)
+        out = torch.matmul(attn, v).transpose(1, 2).reshape(bsz, d)
+        return z_gap + self.gamma * self.out_proj(out)
+
+    def get_stats(self) -> Dict[str, float]:
+        return {"gamma": float(self.gamma.detach().item())}
+
+
+class BiLevelFPNPartTopKHead(nn.Module):
+    """
+    J7 (High-Capacity #2):
+      1. Side-path Top-Down FPN Cross-Stage Enrichment (Stage 4 -> Stage 3 -> Stage 2 at d_fpn=128),
+         injecting high-level waste semantics into Stage 2/3 spatial maps WITHOUT modifying backbone.
+      2. Multi-Query Part-Aware Top-K Selection (M=4 specialized Part Queries per stage from z_gap):
+         selects Top-K tokens independently for each of 4 part queries across 3 stages -> 12 part descriptors.
+      3. 1-Layer Part Self-Attention Transformer (d=128, 4 heads) + Attention Readout -> 256-dim part vector.
+      4. Per-Branch LN + learned scale lambda -> CONCAT [LN(z_gap)(320), lambda*LN(z_parts)(256)] = 576-dim.
+    """
+
+    def __init__(
+        self,
+        stage_dims: Tuple[int, int, int] = STAGE_DIMS,
+        gap_dim: int = GAP_DIM,
+        fpn_dim: int = 128,
+        num_parts: int = 4,
+        keep_ratio: float = 0.15,
+        local_peak_beta: float = 0.25,
+        part_out_dim: int = 256,
+    ) -> None:
+        super().__init__()
+        self.fpn_dim = int(fpn_dim)
+        self.num_parts = int(num_parts)
+        self.keep_ratio = float(keep_ratio)
+        self.local_peak_beta = float(local_peak_beta)
+        self.out_dim = gap_dim + int(part_out_dim)  # 320 + 256 = 576
+        self.scale = float(fpn_dim) ** -0.5
+
+        # Side-path Top-Down FPN (lateral 1x1 + smooth DW3x3+PW1x1)
+        self.laterals = nn.ModuleList(
+            [nn.Sequential(_xavier_conv2d(c_s, fpn_dim, kernel_size=1), nn.BatchNorm2d(fpn_dim), nn.SiLU(inplace=False)) for c_s in stage_dims]
+        )
+        self.fpn_smooth = nn.ModuleList(
+            [
+                nn.Sequential(
+                    _xavier_conv2d(fpn_dim, fpn_dim, kernel_size=3, padding=1, groups=fpn_dim),
+                    nn.BatchNorm2d(fpn_dim),
+                    nn.SiLU(inplace=False),
+                    _xavier_conv2d(fpn_dim, fpn_dim, kernel_size=1),
+                    nn.BatchNorm2d(fpn_dim),
+                    nn.SiLU(inplace=False),
+                )
+                for _ in stage_dims
+            ]
+        )
+
+        # Multi-Query Part-Aware Top-K Selectors (M=4 queries per stage)
+        self.tok_norms = nn.ModuleList([nn.LayerNorm(fpn_dim) for _ in stage_dims])
+        self.contrast_norms = nn.ModuleList([nn.LayerNorm(fpn_dim) for _ in stage_dims])
+        self.gap_ln = nn.LayerNorm(gap_dim)
+        self.part_q_projs = nn.ModuleList(
+            [_xavier_linear(gap_dim, num_parts * fpn_dim, bias=False) for _ in stage_dims]
+        )
+        self.contrast_scorers = nn.ModuleList(
+            [_xavier_linear(fpn_dim, num_parts, bias=True) for _ in stage_dims]
+        )
+        self.part_stage_embs = nn.Parameter(torch.zeros(len(stage_dims) * num_parts, fpn_dim))
+        nn.init.normal_(self.part_stage_embs, std=0.02)
+
+        # Part Interaction Transformer (12 part tokens -> rich 256-dim vector)
+        self.part_block = TransformerEncoderBlock(fpn_dim, num_heads=4, mlp_ratio=2.0, drop=0.1)
+        self.part_norm = nn.LayerNorm(fpn_dim)
+        self.part_pool_gate = _xavier_linear(fpn_dim, 1)
+        self.part_out_proj = nn.Sequential(
+            _xavier_linear(fpn_dim * 2, part_out_dim),
+            nn.LayerNorm(part_out_dim),
+        )
+        self.part_scale = nn.Parameter(torch.tensor(0.5))
+
+    def forward(self, stage_feats: List[torch.Tensor], z_gap: torch.Tensor) -> torch.Tensor:
+        # 1. Top-Down FPN enrichment on side-path (Stage 4 -> Stage 3 -> Stage 2)
+        lat = [l(f) for l, f in zip(self.laterals, stage_feats)]
+        p4 = lat[2]
+        p3 = lat[1] + F.interpolate(p4, size=lat[1].shape[-2:], mode="bilinear", align_corners=False)
+        p2 = lat[0] + F.interpolate(p3, size=lat[0].shape[-2:], mode="bilinear", align_corners=False)
+        fpn_feats = [self.fpn_smooth[0](p2), self.fpn_smooth[1](p3), self.fpn_smooth[2](p4)]
+
+        z_gap_n = self.gap_ln(z_gap)
+        part_tokens_all = []
+
+        # 2. Multi-Query (M=4) Part-Aware Top-K per stage
+        for idx, feat in enumerate(fpn_feats):
+            bsz, c, h, w = feat.shape
+            n = h * w
+            k = min(n, max(4, int(round(self.keep_ratio * n))))
+
+            tok = feat.flatten(2).transpose(1, 2)  # (B, N, C)
+            tok_n = self.tok_norms[idx](tok)
+            diff_n = self.contrast_norms[idx](torch.abs(tok - tok.mean(dim=1, keepdim=True)))
+
+            q = self.part_q_projs[idx](z_gap_n).view(bsz, self.num_parts, c)  # (B, M, C)
+            r_sem = torch.einsum("bnc,bmc->bmn", tok_n, q) * self.scale  # (B, M, N)
+            r_con = self.contrast_scorers[idx](diff_n).transpose(1, 2)  # (B, M, N)
+            r = r_sem + r_con  # (B, M, N)
+
+            if self.local_peak_beta > 0.0 and h >= 3 and w >= 3:
+                r_2d = r.reshape(bsz * self.num_parts, 1, h, w)
+                local_avg = F.avg_pool2d(r_2d, kernel_size=3, stride=1, padding=1).view(bsz, self.num_parts, n)
+                r_sel = r - self.local_peak_beta * local_avg
+            else:
+                r_sel = r
+
+            _, top_idx = torch.topk(r_sel, k=k, dim=-1, largest=True, sorted=False)  # (B, M, K)
+            top_r = torch.gather(r, dim=-1, index=top_idx)  # (B, M, K)
+            alpha = torch.softmax(top_r, dim=-1)  # (B, M, K)
+
+            # Gather (B, M, K, C) and weighted-pool -> (B, M, C)
+            flat_idx = top_idx.reshape(bsz, self.num_parts * k).unsqueeze(-1).expand(-1, -1, c)
+            gathered = torch.gather(tok, dim=1, index=flat_idx).view(bsz, self.num_parts, k, c)
+            v_parts = torch.einsum("bmk,bmkc->bmc", alpha, gathered)  # (B, M, C)
+            part_tokens_all.append(v_parts)
+
+        # 3. 12 Multi-Scale Part Descriptors -> Self-Attention -> Dual [AttnPool, MaxPool] -> 256-dim
+        parts = torch.cat(part_tokens_all, dim=1) + self.part_stage_embs.unsqueeze(0)  # (B, 12, C)
+        parts = self.part_norm(self.part_block(parts))
+        pool_w = torch.softmax(self.part_pool_gate(parts).squeeze(-1), dim=-1).unsqueeze(-1)  # (B, 12, 1)
+        p_attn = (parts * pool_w).sum(dim=1)
+        p_max = parts.max(dim=1).values
+        z_parts = self.part_out_proj(torch.cat([p_attn, p_max], dim=-1))  # (B, 256)
+
+        return torch.cat([z_gap_n, self.part_scale * z_parts], dim=-1)  # (B, 576)
+
+    def get_stats(self) -> Dict[str, float]:
+        return {"part_scale": float(self.part_scale.detach().item())}
+
+
 class HybridStageTopKSelector(nn.Module):
     """
     End-of-Stage Hybrid Guided Top-K Token Selector for a single stage s:
@@ -381,6 +686,22 @@ class MobileViTEndStageTopK(nn.Module):
         if fusion_mode is None:
             self.fusion_head = None
             self.classifier = orig_fc
+        elif fusion_mode == "ms_token_transformer":
+            self.fusion_head = MultiScaleTokenTransformerHead(
+                stage_dims=STAGE_DIMS,
+                gap_dim=GAP_DIM,
+                keep_ratio=keep_ratio,
+                local_peak_beta=local_peak_beta,
+            )
+            self.classifier = orig_fc
+        elif fusion_mode == "bilevel_fpn_part_concat":
+            self.fusion_head = BiLevelFPNPartTopKHead(
+                stage_dims=STAGE_DIMS,
+                gap_dim=GAP_DIM,
+                keep_ratio=keep_ratio,
+                local_peak_beta=local_peak_beta,
+            )
+            self.classifier = _xavier_linear(self.fusion_head.out_dim, classes_num, bias=True)
         else:
             self.fusion_head = EndStageTopKFusionHead(
                 fusion_mode=fusion_mode,
@@ -505,6 +826,32 @@ class J5_TopK_DynamicStageRouter_Sum(MobileViTEndStageTopK):
         )
 
 
+class J6_MultiScale_TokenTransformer_Head(MobileViTEndStageTopK):
+    def __init__(self, classes_num: int = 36, pretrained: bool = True) -> None:
+        super().__init__(
+            classes_num=classes_num,
+            pretrained=pretrained,
+            stem_mode="stride1",
+            fusion_mode="ms_token_transformer",
+            keep_ratio=0.15,
+            local_peak_beta=0.25,
+            model_name="j6_ms_token_transformer_head",
+        )
+
+
+class J7_BiLevel_FPN_PartTopK_Concat(MobileViTEndStageTopK):
+    def __init__(self, classes_num: int = 36, pretrained: bool = True) -> None:
+        super().__init__(
+            classes_num=classes_num,
+            pretrained=pretrained,
+            stem_mode="stride1",
+            fusion_mode="bilevel_fpn_part_concat",
+            keep_ratio=0.15,
+            local_peak_beta=0.25,
+            model_name="j7_bilevel_fpn_part_topk_concat",
+        )
+
+
 JOURNAL_TOPK_REGISTRY = {
     "J0_Stride1_Base": J0_Stride1_Base,
     "J1_HybridTopK_Sum": J1_HybridTopK_Sum,
@@ -512,4 +859,6 @@ JOURNAL_TOPK_REGISTRY = {
     "J3_TopK_CrossAttn_Readout": J3_TopK_CrossAttn_Readout,
     "J4_BgDebiased_TopK_Sum": J4_BgDebiased_TopK_Sum,
     "J5_TopK_DynamicStageRouter_Sum": J5_TopK_DynamicStageRouter_Sum,
+    "J6_MultiScale_TokenTransformer_Head": J6_MultiScale_TokenTransformer_Head,
+    "J7_BiLevel_FPN_PartTopK_Concat": J7_BiLevel_FPN_PartTopK_Concat,
 }
