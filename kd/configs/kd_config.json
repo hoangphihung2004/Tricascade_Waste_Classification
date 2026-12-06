@@ -14,7 +14,7 @@
   "cache_mode": "ram",
   "image_cache_dir": "/marimo/.cache/tricascade_kd_images",
   "student": {
-    "backbone": "MobileViTXXS",
+    "backbone": "MobileNetV2",
     "pretrained": true,
     "num_classes": 36,
     "image_size": 124
@@ -76,7 +76,7 @@
     "split_strategy": "stratified",
     "num_folds": 10,
     "val_ratio_of_dev": 0.1111111111111111,
-    "selected_folds": null,
+    "selected_folds": [0],
     "use_existing_splits": true,
     "save_results": true
   }
