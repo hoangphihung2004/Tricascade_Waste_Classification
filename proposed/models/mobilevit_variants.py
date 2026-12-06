@@ -4,6 +4,7 @@ import timm
 import torch
 import torch.nn as nn
 
+from .ls_sana import LSSANABlock, attach_lssana_to_mobilevit
 from .lsconv import LSConv, attach_lsconv_to_mobilevit
 from .tricue_stem import Align96TriCueStem
 
@@ -114,6 +115,62 @@ class MobileViTAlign96LSConv(nn.Module):
         for tag, mod in self._lsconv_modules.items():
             for k, v in mod.get_stats().items():
                 stats[f"lsconv_{tag}_{k}"] = v
+        return stats
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.model(x)
+
+
+class MobileViTAlign96LSSANA(nn.Module):
+    """
+    Proposed LS-SANA Architecture (Locked Stem #3 Align96-TriCue + LS-SANA Block on stages[2, 3, 4]):
+      - Stem:   Align96-TriCue (Single-SiLU, 96x96 -> 48 -> 24 -> 12 -> 6, 0.4061 GFLOPs)
+      - Stages: Sequential MS-LSConv -> SANA Gated Linear Attention -> SANA GLUMBConv + Depth AttnRes
+      - Zero MaxPool in stages[2..4], 100% Xavier uniform init, strictly <= 0.51 GFLOPs!
+    """
+
+    def __init__(
+        self,
+        model_name: str,
+        use_ls: bool = True,
+        use_gla: bool = True,
+        use_glumb: bool = True,
+        use_attnres: bool = True,
+        expand_ratio: float = 1.5,
+        init_gamma: float = 0.0,
+        stages: Sequence[int] = (2, 3, 4),
+        classes_num: int = 36,
+        pretrained: bool = True,
+    ) -> None:
+        super().__init__()
+        self.model_name = model_name
+        self.model = timm.create_model(
+            "mobilevit_xxs",
+            pretrained=pretrained,
+            num_classes=classes_num,
+        )
+        self.model.stem = Align96TriCueStem(self.model.stem, target_size=96, use_max=True, use_smooth=True)
+        self._lssana_modules: Dict[str, LSSANABlock] = attach_lssana_to_mobilevit(
+            self.model,
+            use_ls=use_ls,
+            use_gla=use_gla,
+            use_glumb=use_glumb,
+            use_attnres=use_attnres,
+            expand_ratio=expand_ratio,
+            init_gamma=init_gamma,
+            stages=stages,
+        )
+
+    def get_name(self) -> str:
+        return self.model_name
+
+    def get_stem_stats(self) -> Dict[str, float]:
+        stats: Dict[str, float] = {}
+        if isinstance(self.model.stem, Align96TriCueStem):
+            stats.update(self.model.stem.get_stem_stats())
+        for tag, mod in self._lssana_modules.items():
+            for k, v in mod.get_stats().items():
+                stats[f"lssana_{tag}_{k}"] = v
         return stats
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -269,3 +326,46 @@ def build_step_b1_registry() -> Dict[str, Callable[..., MobileViTAlign96LSConv]]
 
 
 STEP_B1_REGISTRY = build_step_b1_registry()
+
+
+def _make_lssana_factory(preset_name: str, **kwargs) -> Callable[..., MobileViTAlign96LSSANA]:
+    model_name = preset_name.lower()
+
+    def _builder(classes_num: int = 36, pretrained: bool = True) -> MobileViTAlign96LSSANA:
+        return MobileViTAlign96LSSANA(
+            model_name=model_name,
+            classes_num=classes_num,
+            pretrained=pretrained,
+            **kwargs,
+        )
+
+    _builder.__name__ = preset_name
+    return _builder
+
+
+LS_SANA_REGISTRY: Dict[str, Callable[..., MobileViTAlign96LSSANA]] = {
+    "LSSANA_M2_LS_GLUMB": _make_lssana_factory(
+        "LSSANA_M2_LS_GLUMB", use_ls=True, use_gla=False, use_glumb=True, use_attnres=False, init_gamma=0.0
+    ),
+    "LSSANA_M2_LS_GLUMB_AR": _make_lssana_factory(
+        "LSSANA_M2_LS_GLUMB_AR", use_ls=True, use_gla=False, use_glumb=True, use_attnres=True, init_gamma=0.0
+    ),
+    "LSSANA_M2_LS_GLUMB_AR_G05": _make_lssana_factory(
+        "LSSANA_M2_LS_GLUMB_AR_G05", use_ls=True, use_gla=False, use_glumb=True, use_attnres=True, init_gamma=0.05
+    ),
+    "LSSANA_M3_GLA_Only": _make_lssana_factory(
+        "LSSANA_M3_GLA_Only", use_ls=False, use_gla=True, use_glumb=False, use_attnres=False, init_gamma=0.0
+    ),
+    "LSSANA_M3_GLA_GLUMB_AR": _make_lssana_factory(
+        "LSSANA_M3_GLA_GLUMB_AR", use_ls=False, use_gla=True, use_glumb=True, use_attnres=True, init_gamma=0.0
+    ),
+    "LSSANA_M4_Full_NoAR": _make_lssana_factory(
+        "LSSANA_M4_Full_NoAR", use_ls=True, use_gla=True, use_glumb=True, use_attnres=False, init_gamma=0.0
+    ),
+    "LSSANA_M4_Full_AR": _make_lssana_factory(
+        "LSSANA_M4_Full_AR", use_ls=True, use_gla=True, use_glumb=True, use_attnres=True, init_gamma=0.0
+    ),
+    "LSSANA_M4_Full_AR_G05": _make_lssana_factory(
+        "LSSANA_M4_Full_AR_G05", use_ls=True, use_gla=True, use_glumb=True, use_attnres=True, init_gamma=0.05
+    ),
+}
