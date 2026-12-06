@@ -19,16 +19,39 @@ DILATED_3X3_SCHEDULES: Dict[int, Sequence[int]] = {
 }
 
 
+def _conv2d_bn(
+    in_ch: int,
+    out_ch: int,
+    kernel_size=1,
+    stride: int = 1,
+    padding=0,
+    dilation: int = 1,
+    groups: int = 1,
+) -> nn.Sequential:
+    conv = nn.Conv2d(
+        in_ch,
+        out_ch,
+        kernel_size=kernel_size,
+        stride=stride,
+        padding=padding,
+        dilation=dilation,
+        groups=groups,
+        bias=False,
+    )
+    nn.init.xavier_uniform_(conv.weight)
+    return nn.Sequential(conv, nn.BatchNorm2d(out_ch))
+
+
 def _build_lkp_spatial(
     channels: int,
     kernel_type: str,
     rf: int,
 ) -> nn.Sequential:
     """
-    Build the spatial perception core inside LKP (See Large) for controlled 3-way ablation
+    Build the spatial perception layer `cv2` inside LKP (See Large) for controlled 3-way ablation
     at an identical effective receptive field (rf in {5, 7, 9, 11}):
-      - 'square':     Original LSNet (CVPR 2025) DWConv KxK -> BN -> SiLU
-      - 'strip':      Factorized DWConv 1xK -> DWConv Kx1 -> BN -> SiLU
+      - 'square':     Exact official LSNet (THU-MIG, CVPR 2025): DWConv KxK -> BN
+      - 'strip':      Factorized DWConv 1xK -> DWConv Kx1 -> BN
       - 'dilated3x3': Stacked DWConv 3x3 with anti-gridding dilations (starting at d=1)
     """
     if kernel_type not in VALID_KERNEL_TYPES:
@@ -39,78 +62,73 @@ def _build_lkp_spatial(
     layers: List[nn.Module] = []
     if kernel_type == "square":
         pad = rf // 2
-        layers.extend(
-            [
-                nn.Conv2d(channels, channels, kernel_size=rf, stride=1, padding=pad, groups=channels, bias=False),
-                nn.BatchNorm2d(channels),
-                nn.SiLU(inplace=True),
-            ]
-        )
+        layers.append(_conv2d_bn(channels, channels, kernel_size=rf, padding=pad, groups=channels))
     elif kernel_type == "strip":
         pad = rf // 2
-        layers.extend(
-            [
-                nn.Conv2d(
-                    channels,
-                    channels,
-                    kernel_size=(1, rf),
-                    stride=1,
-                    padding=(0, pad),
-                    groups=channels,
-                    bias=False,
-                ),
-                nn.Conv2d(
-                    channels,
-                    channels,
-                    kernel_size=(rf, 1),
-                    stride=1,
-                    padding=(pad, 0),
-                    groups=channels,
-                    bias=False,
-                ),
-                nn.BatchNorm2d(channels),
-                nn.SiLU(inplace=True),
-            ]
-        )
+        c1 = nn.Conv2d(channels, channels, kernel_size=(1, rf), padding=(0, pad), groups=channels, bias=False)
+        c2 = nn.Conv2d(channels, channels, kernel_size=(rf, 1), padding=(pad, 0), groups=channels, bias=False)
+        nn.init.xavier_uniform_(c1.weight)
+        nn.init.xavier_uniform_(c2.weight)
+        layers.extend([c1, c2, nn.BatchNorm2d(channels)])
     elif kernel_type == "dilated3x3":
-        for d in DILATED_3X3_SCHEDULES[rf]:
-            layers.extend(
-                [
-                    nn.Conv2d(
-                        channels,
-                        channels,
-                        kernel_size=3,
-                        stride=1,
-                        padding=d,
-                        dilation=d,
-                        groups=channels,
-                        bias=False,
-                    ),
-                    nn.BatchNorm2d(channels),
-                    nn.SiLU(inplace=True),
-                ]
-            )
+        sched = DILATED_3X3_SCHEDULES[rf]
+        for idx, d in enumerate(sched):
+            layers.append(_conv2d_bn(channels, channels, kernel_size=3, padding=d, dilation=d, groups=channels))
+            if idx < len(sched) - 1:
+                layers.append(nn.SiLU(inplace=True))
 
-    seq = nn.Sequential(*layers)
-    for m in seq.modules():
-        if isinstance(m, nn.Conv2d):
-            nn.init.xavier_uniform_(m.weight)
-    return seq
+    return nn.Sequential(*layers)
+
+
+class LKP(nn.Module):
+    """
+    Exact Large-Kernel Perception (LKP) from THU-MIG/lsnet (CVPR 2025):
+      x = act(cv3(cv2(act(cv1(x)))))
+      w = GroupNorm(cv4(x))   # Signed weights (positive & negative!) per 3x3 group — NO Softmax blur!
+    """
+
+    def __init__(
+        self,
+        dim: int,
+        lks: int = 7,
+        sks: int = 3,
+        group_chs: int = 8,
+        kernel_type: str = "square",
+    ) -> None:
+        super().__init__()
+        self.dim = int(dim)
+        self.sks = int(sks)
+        self.group_chs = int(group_chs)
+        assert self.dim % self.group_chs == 0, f"dim={dim} must be divisible by group_chs={group_chs}"
+        self.num_groups = self.dim // self.group_chs
+        mid = max(16, self.dim // 2)
+
+        self.cv1 = _conv2d_bn(self.dim, mid, kernel_size=1)
+        self.act = nn.SiLU(inplace=True)
+        self.cv2 = _build_lkp_spatial(mid, kernel_type=kernel_type, rf=lks)
+        self.cv3 = _conv2d_bn(mid, mid, kernel_size=1)
+
+        out_w_chs = (self.sks * self.sks) * self.num_groups
+        self.cv4 = nn.Conv2d(mid, out_w_chs, kernel_size=1, bias=True)
+        nn.init.xavier_uniform_(self.cv4.weight)
+        nn.init.zeros_(self.cv4.bias)
+
+        # Official LSNet GroupNorm over each 3x3 kernel group (allows signed sharpening + smoothing weights)
+        self.norm = nn.GroupNorm(num_groups=self.num_groups, num_channels=out_w_chs)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = self.act(self.cv3(self.cv2(self.act(self.cv1(x)))))
+        w = self.norm(self.cv4(x))
+        b, _, h, width = w.shape
+        return w.view(b, self.num_groups, self.sks * self.sks, h, width)
 
 
 class LSConv(nn.Module):
     """
-    Clean LSNet-style 'See Large, Focus Small' Convolution (100% MobileViT-native BN + SiLU, no alpha):
-      1. LKP (See Large):
-           Conv 1x1 (C -> C/2) -> BN -> SiLU -> LKP_Spatial(RF) -> Conv 1x1 (C/2 -> G * 9) -> Softmax(3x3)
-      2. SKA (Focus Small, when use_ska=True):
-           Dynamic grouped 3x3 aggregation on X using weights W from LKP -> Conv 1x1 (C -> C) -> BN
-      3. Ablation LKP-Only (when use_ska=False):
-           Conv 1x1 (C -> C/2) -> BN -> SiLU -> LKP_Spatial(RF) -> Conv 1x1 (C/2 -> C) -> BN
-
-    Modes:
-      - residual=True  (Local-Residual / Post-Block): Y = X + BN(Conv1x1(Z)), BN.weight init = 0.05
-      - residual=False (Local-Replace for conv_kxk):  Y = SiLU(BN(Conv1x1(Z))), BN.weight init = 1.0
+    Exact official THU-MIG/lsnet LSConv ('See Large, Focus Small', CVPR 2025) with Xavier init:
+      - Full (use_ska=True):   out = BN(SKA(x, LKP(x))) + x   (NO redundant out_conv 1x1!)
+      - LKP-Only (use_ska=False): ablation bypassing SKA:
+          out = BN(cv_out(act(cv3(cv2(act(cv1(x))))))) + x
     """
 
     def __init__(
@@ -129,72 +147,63 @@ class LSConv(nn.Module):
         self.rf = int(rf)
         self.use_ska = bool(use_ska)
         self.residual = bool(residual)
-
-        mid = max(16, self.channels // 2)
-        self.lkp_in = nn.Sequential(
-            nn.Conv2d(self.channels, mid, kernel_size=1, stride=1, padding=0, bias=False),
-            nn.BatchNorm2d(mid),
-            nn.SiLU(inplace=True),
-        )
-        nn.init.xavier_uniform_(self.lkp_in[0].weight)
-
-        self.lkp_spatial = _build_lkp_spatial(mid, kernel_type=self.kernel_type, rf=self.rf)
+        self.group_chs = int(group_chs)
+        self.num_groups = self.channels // self.group_chs
 
         if self.use_ska:
-            groups = max(1, self.channels // int(group_chs))
-            while self.channels % groups != 0 and groups > 1:
-                groups -= 1
-            self.groups = groups
-            self.c_per_g = self.channels // self.groups
-
-            self.lkp_head = nn.Conv2d(mid, self.groups * 9, kernel_size=1, stride=1, padding=0, bias=True)
-            nn.init.xavier_uniform_(self.lkp_head.weight)
-            with torch.no_grad():
-                self.lkp_head.bias.zero_()
-                if not self.residual:
-                    # Bias center position (index 4 of 3x3) in replace mode for stable identity-like start
-                    self.lkp_head.bias.view(self.groups, 9)[:, 4].fill_(2.0)
-
-            self.out_conv = nn.Conv2d(self.channels, self.channels, kernel_size=1, stride=1, padding=0, bias=False)
+            self.lkp = LKP(
+                dim=self.channels,
+                lks=self.rf,
+                sks=3,
+                group_chs=self.group_chs,
+                kernel_type=self.kernel_type,
+            )
+            self.lkp_only_net = None
         else:
-            self.groups = 0
-            self.c_per_g = 0
-            self.lkp_head = None
-            self.out_conv = nn.Conv2d(mid, self.channels, kernel_size=1, stride=1, padding=0, bias=False)
+            mid = max(16, self.channels // 2)
+            self.lkp = None
+            out_proj = nn.Conv2d(mid, self.channels, kernel_size=1, bias=False)
+            nn.init.xavier_uniform_(out_proj.weight)
+            self.lkp_only_net = nn.Sequential(
+                _conv2d_bn(self.channels, mid, kernel_size=1),
+                nn.SiLU(inplace=True),
+                _build_lkp_spatial(mid, kernel_type=self.kernel_type, rf=self.rf),
+                _conv2d_bn(mid, mid, kernel_size=1),
+                nn.SiLU(inplace=True),
+                out_proj,
+            )
 
-        nn.init.xavier_uniform_(self.out_conv.weight)
-        self.out_bn = nn.BatchNorm2d(self.channels)
+        self.bn = nn.BatchNorm2d(self.channels)
         with torch.no_grad():
             if self.residual:
-                self.out_bn.weight.fill_(float(residual_init_gamma))
+                self.bn.weight.fill_(float(residual_init_gamma))
             else:
-                self.out_bn.weight.fill_(1.0)
-            self.out_bn.bias.zero_()
+                self.bn.weight.fill_(1.0)
+            self.bn.bias.zero_()
 
         self.out_act = nn.Identity() if self.residual else nn.SiLU(inplace=True)
 
     @torch.no_grad()
     def get_stats(self) -> Dict[str, float]:
         return {
-            "out_bn_gamma_abs_mean": round(float(self.out_bn.weight.abs().mean().item()), 4),
+            "out_bn_gamma_abs_mean": round(float(self.bn.weight.abs().mean().item()), 4),
         }
 
+    def _ska_forward(self, x: torch.Tensor, w: torch.Tensor) -> torch.Tensor:
+        b, c, h, width = x.shape
+        # Exact mathematical equivalent of LSNet Triton SKA (3x3 grouped dynamic convolution)
+        x_unf = F.unfold(x, kernel_size=3, padding=1).view(b, self.num_groups, self.group_chs, 9, h * width)
+        w_flat = w.view(b, self.num_groups, 1, 9, h * width)
+        return (x_unf * w_flat).sum(dim=3).reshape(b, c, h, width)
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        b, c, h, w = x.shape
-        u = self.lkp_spatial(self.lkp_in(x))
-
-        if self.use_ska and self.lkp_head is not None:
-            attn = self.lkp_head(u).view(b, self.groups, 9, h * w)
-            attn = torch.softmax(attn, dim=2)
-            x_unf = F.unfold(x, kernel_size=3, padding=1).view(b, self.groups, self.c_per_g, 9, h * w)
-            z = (x_unf * attn.unsqueeze(2)).sum(dim=3).reshape(b, c, h, w)
+        if self.use_ska and self.lkp is not None:
+            w = self.lkp(x)
+            y = self.bn(self._ska_forward(x, w)) + x
         else:
-            z = u
-
-        out = self.out_bn(self.out_conv(z))
-        if self.residual:
-            return x + out
-        return self.out_act(out)
+            assert self.lkp_only_net is not None
+            y = self.bn(self.lkp_only_net(x)) + x
+        return self.out_act(y)
 
 
 def attach_lsconv_to_mobilevit(
@@ -207,7 +216,7 @@ def attach_lsconv_to_mobilevit(
     residual_init_gamma: float = 0.0,
 ) -> Dict[str, LSConv]:
     """
-    Install LSConv into timm MobileViT-XXS stages[2, 3, 4] cleanly without altering
+    Install exact LSConv into timm MobileViT-XXS stages[2, 3, 4] cleanly without altering
     MobileViTBlock's pretrained Transformer or Fusion layers.
 
     Placements:
