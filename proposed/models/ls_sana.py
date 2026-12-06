@@ -322,6 +322,111 @@ class LSSANABlock(nn.Module):
         return h
 
 
+class UnifiedSLHLABlock(nn.Module):
+    """
+    User's Unified 'See Large -> Hybrid Linear Attention (Global + Local Focus)' Block (0 MaxPool, no GLUMBConv):
+      1. Shared See Large (MS-LKP, 100% 3x3 kernels):
+           u  = SiLU(BN(Conv1x1(C -> C/2)(x)))
+           u1 = BN(DW3x3, d=1)(u)
+           u2 = BN(DW3x3, d=2)(SiLU(u1))
+           u_see = SiLU(BN(Conv1x1(u1 + u2)))
+           U_large = Conv1x1(C/2 -> C)(u_see)
+      2. Hybrid Linear Attention (Global + Local Focus in ONE unified step):
+           - Local Focus (SKA 3x3):  W = GroupNorm(Conv1x1(u_see)) -> Z_local = SKA_3x3(x, W)
+           - Global Linear Attn:     Q = ReLU(W_Q(x))+eps, K = ReLU(W_K(U_large))+eps, V = W_V(U_large)
+                                     Z_global = LinAttn(Q, K, V)   [O(N*d_h^2), unfold-free]
+           - Gated Hybrid Fuse:      delta = BN_gamma(W_O(sigmoid(W_g(x)) * (Z_local + Z_global)))
+      3. Depth AttnRes over [x, x + delta] (0.0000 GFLOPs)
+    """
+
+    def __init__(
+        self,
+        channels: int,
+        num_heads: int = 4,
+        group_chs: int = 8,
+        use_attnres: bool = True,
+        init_gamma: float = 0.0,
+        eps: float = 1e-5,
+    ) -> None:
+        super().__init__()
+        self.channels = int(channels)
+        self.num_heads = int(num_heads)
+        self.head_dim = self.channels // self.num_heads
+        self.group_chs = int(group_chs)
+        self.num_groups = self.channels // self.group_chs
+        self.eps = float(eps)
+        mid = max(16, self.channels // 2)
+
+        # Shared See Large (MS-LKP, 0 MaxPool)
+        self.cv1 = _conv2d_bn(self.channels, mid, kernel_size=1)
+        self.act = nn.SiLU(inplace=True)
+        self.dw_d1 = _conv2d_bn(mid, mid, kernel_size=3, padding=1, dilation=1, groups=mid)
+        self.dw_d2 = _conv2d_bn(mid, mid, kernel_size=3, padding=2, dilation=2, groups=mid)
+        self.cv3 = _conv2d_bn(mid, mid, kernel_size=1)
+
+        # Local Focus head (signed GroupNorm 3x3 SKA)
+        out_w_chs = 9 * self.num_groups
+        self.cv4 = nn.Conv2d(mid, out_w_chs, kernel_size=1, bias=True)
+        nn.init.xavier_uniform_(self.cv4.weight)
+        nn.init.zeros_(self.cv4.bias)
+        self.w_norm = nn.GroupNorm(num_groups=self.num_groups, num_channels=out_w_chs)
+
+        # Global Linear Attention projections (Q from sharp X; K, V from See-Large u_see!)
+        self.q_proj = nn.Conv2d(self.channels, self.channels, kernel_size=1, bias=False)
+        self.kv_proj = nn.Conv2d(mid, self.channels * 2, kernel_size=1, bias=False)
+        self.gate_proj = nn.Conv2d(self.channels, self.channels, kernel_size=1, bias=True)
+        self.out_proj = nn.Conv2d(self.channels, self.channels, kernel_size=1, bias=False)
+        for conv in (self.q_proj, self.kv_proj, self.gate_proj, self.out_proj):
+            nn.init.xavier_uniform_(conv.weight)
+        nn.init.zeros_(self.gate_proj.bias)
+
+        self.bn = nn.BatchNorm2d(self.channels)
+        with torch.no_grad():
+            self.bn.weight.fill_(float(init_gamma))
+            self.bn.bias.zero_()
+
+        self.attnres = DepthAttnRes2d(self.channels) if use_attnres else None
+
+    @torch.no_grad()
+    def get_stats(self) -> Dict[str, float]:
+        return {"slhla_g": round(float(self.bn.weight.abs().mean().item()), 4)}
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        b, c, h, w = x.shape
+        n = h * w
+
+        # 1. Shared See Large
+        u = self.act(self.cv1(x))
+        u1 = self.dw_d1(u)
+        u2 = self.dw_d2(self.act(u1))
+        u_see = self.act(self.cv3(u1 + u2))
+
+        # 2a. Local Focus (signed 3x3 SKA)
+        weights = self.w_norm(self.cv4(u_see)).view(b, self.num_groups, 1, 9, n)
+        x_unf = F.unfold(x, kernel_size=3, padding=1).view(b, self.num_groups, self.group_chs, 9, n)
+        z_local = (x_unf * weights).sum(dim=3).reshape(b, c, h, w)
+
+        # 2b. Global Linear Attention (Q from X; K, V from See-Large u_see)
+        q = F.relu(self.q_proj(x).reshape(b, self.num_heads, self.head_dim, n)) + self.eps
+        k_raw, v_raw = torch.chunk(self.kv_proj(u_see), 2, dim=1)
+        k = F.relu(k_raw.reshape(b, self.num_heads, self.head_dim, n)) + self.eps
+        v = v_raw.reshape(b, self.num_heads, self.head_dim, n)
+
+        orig_dtype = q.dtype
+        q_f, k_f, v_f = q.float(), k.float(), v.float()
+        kv = torch.einsum("bhdn,bhen->bhde", k_f, v_f)
+        num = torch.einsum("bhdn,bhde->bhen", q_f, kv)
+        den = (q_f * k_f.sum(dim=-1, keepdim=True)).sum(dim=2, keepdim=True).clamp_min(self.eps)
+        z_global = (num / den).to(orig_dtype).reshape(b, c, h, w)
+
+        gate = torch.sigmoid(self.gate_proj(x))
+        delta = self.bn(self.out_proj(gate * (z_local + z_global)))
+        h_next = x + delta
+        if self.attnres is not None:
+            return self.attnres([x, h_next])
+        return h_next
+
+
 def attach_lssana_to_mobilevit(
     model: nn.Module,
     use_ls: bool = True,
@@ -331,20 +436,38 @@ def attach_lssana_to_mobilevit(
     expand_ratio: float = 1.5,
     init_gamma: float = 0.0,
     stages: Sequence[int] = (2, 3, 4),
-) -> Dict[str, LSSANABlock]:
-    installed: Dict[str, LSSANABlock] = {}
+    gla_stages: Sequence[int] = (2, 3, 4),
+    unified_slhla: bool = False,
+    stage4_stride1: bool = False,
+) -> Dict[str, nn.Module]:
+    if stage4_stride1:
+        for mod in model.stages[4][0].modules():
+            if isinstance(mod, nn.Conv2d) and mod.stride == (2, 2):
+                mod.stride = (1, 1)
+
+    installed: Dict[str, nn.Module] = {}
+    gla_set = set(gla_stages)
     for st_idx in stages:
         mvit_block = model.stages[st_idx][1]
         in_chs = int(mvit_block.conv_kxk.conv.out_channels)
-        blk = LSSANABlock(
-            channels=in_chs,
-            use_ls=use_ls,
-            use_gla=use_gla,
-            use_glumb=use_glumb,
-            use_attnres=use_attnres,
-            expand_ratio=expand_ratio,
-            init_gamma=init_gamma,
-        )
+        if unified_slhla:
+            blk: nn.Module = UnifiedSLHLABlock(
+                channels=in_chs,
+                num_heads=4,
+                group_chs=8,
+                use_attnres=use_attnres,
+                init_gamma=init_gamma,
+            )
+        else:
+            blk = LSSANABlock(
+                channels=in_chs,
+                use_ls=use_ls,
+                use_gla=(use_gla and (st_idx in gla_set)),
+                use_glumb=use_glumb,
+                use_attnres=use_attnres,
+                expand_ratio=expand_ratio,
+                init_gamma=init_gamma,
+            )
         model.stages[st_idx] = nn.Sequential(model.stages[st_idx], blk)
         installed[f"s{st_idx}"] = blk
     return installed

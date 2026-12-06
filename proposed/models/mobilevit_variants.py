@@ -139,6 +139,9 @@ class MobileViTAlign96LSSANA(nn.Module):
         expand_ratio: float = 1.5,
         init_gamma: float = 0.0,
         stages: Sequence[int] = (2, 3, 4),
+        gla_stages: Sequence[int] = (2, 3, 4),
+        unified_slhla: bool = False,
+        stage4_stride1: bool = False,
         classes_num: int = 36,
         pretrained: bool = True,
     ) -> None:
@@ -150,7 +153,7 @@ class MobileViTAlign96LSSANA(nn.Module):
             num_classes=classes_num,
         )
         self.model.stem = Align96TriCueStem(self.model.stem, target_size=96, use_max=True, use_smooth=True)
-        self._lssana_modules: Dict[str, LSSANABlock] = attach_lssana_to_mobilevit(
+        self._lssana_modules: Dict[str, nn.Module] = attach_lssana_to_mobilevit(
             self.model,
             use_ls=use_ls,
             use_gla=use_gla,
@@ -159,6 +162,9 @@ class MobileViTAlign96LSSANA(nn.Module):
             expand_ratio=expand_ratio,
             init_gamma=init_gamma,
             stages=stages,
+            gla_stages=gla_stages,
+            unified_slhla=unified_slhla,
+            stage4_stride1=stage4_stride1,
         )
 
     def get_name(self) -> str:
@@ -367,5 +373,28 @@ LS_SANA_REGISTRY: Dict[str, Callable[..., MobileViTAlign96LSSANA]] = {
     ),
     "LSSANA_M4_Full_AR_G05": _make_lssana_factory(
         "LSSANA_M4_Full_AR_G05", use_ls=True, use_gla=True, use_glumb=True, use_attnres=True, init_gamma=0.05
+    ),
+    # Clean no-GLUMBConv variants (avoiding +63k FFN overfit!) + User's Unified SL-HLA + Stage4 12x12 (<=0.51 GF)
+    "LSSANA_M2_MSLS_AR": _make_lssana_factory(
+        "LSSANA_M2_MSLS_AR", use_ls=True, use_gla=False, use_glumb=False, use_attnres=True, init_gamma=0.0
+    ),
+    "LSSANA_M4_LS_GLA_NoAR": _make_lssana_factory(
+        "LSSANA_M4_LS_GLA_NoAR", use_ls=True, use_gla=True, use_glumb=False, use_attnres=False, init_gamma=0.0
+    ),
+    "LSSANA_M4_LS_GLA_AR": _make_lssana_factory(
+        "LSSANA_M4_LS_GLA_AR", use_ls=True, use_gla=True, use_glumb=False, use_attnres=True, init_gamma=0.0
+    ),
+    "LSSANA_M4_Unified_SLHLA": _make_lssana_factory(
+        "LSSANA_M4_Unified_SLHLA", unified_slhla=True, use_attnres=True, init_gamma=0.0
+    ),
+    "LSSANA_M4_S4_12x12_LS_GLA_AR": _make_lssana_factory(
+        "LSSANA_M4_S4_12x12_LS_GLA_AR",
+        use_ls=True,
+        use_gla=True,
+        use_glumb=False,
+        use_attnres=True,
+        gla_stages=(3, 4),
+        stage4_stride1=True,
+        init_gamma=0.0,
     ),
 }
